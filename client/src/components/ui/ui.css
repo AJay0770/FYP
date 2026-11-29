@@ -34,7 +34,7 @@
   line-height: 1.2;
   letter-spacing: -0.005em;
   padding: 0 var(--space-4);
-  min-height: 44px;
+  min-height: var(--control-md);
   border-radius: var(--radius-button);
   border: 1px solid transparent;
   cursor: pointer;
@@ -43,7 +43,7 @@
     color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur-fast) var(--ease);
 }
 .ds-btn__label { display: inline-flex; align-items: center; gap: var(--space-2); }
-.ds-btn:hover:not(:disabled) { transform: translateY(-1px); }
+/* No hover lift: in dense tool UIs moving targets feel jittery. Press feedback only. */
 .ds-btn:active:not(:disabled) { transform: scale(0.98); }
 .ds-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -55,10 +55,10 @@
 
 /* ▼ EDIT: gold primary button colours (and the hover colour on the next line) */
 .ds-btn--primary { background: var(--accent); color: var(--text); font-weight: 700; }
-.ds-btn--primary:hover:not(:disabled) { background: var(--accent-hover); box-shadow: var(--shadow-accent); }
+.ds-btn--primary:hover:not(:disabled) { background: var(--accent-hover); box-shadow: 0 2px 8px rgba(201, 165, 76, 0.35); }
 
-.ds-btn--secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
-.ds-btn--secondary:hover:not(:disabled) { border-color: var(--text); box-shadow: var(--shadow-sm); }
+.ds-btn--secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+.ds-btn--secondary:hover:not(:disabled) { border-color: var(--border-hover); background: var(--surface-muted); }
 
 .ds-btn--dark { background: var(--surface-dark); color: var(--text-on-dark); }
 .ds-btn--dark:hover:not(:disabled) { background: var(--surface-dark-2); color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
@@ -69,11 +69,11 @@
 .ds-btn--danger { background: var(--danger-text); color: #fff; }
 .ds-btn--danger:hover:not(:disabled) { background: #991B1B; }
 
-.ds-btn--sm { font-size: var(--text-label); padding: 0 var(--space-3); min-height: 34px; border-radius: 10px; }
-.ds-btn--lg { font-size: var(--text-body); padding: 0 var(--space-6); min-height: 52px; }
+.ds-btn--sm { font-size: var(--text-small); padding: 0 var(--space-3); min-height: var(--control-sm); border-radius: 6px; }
+.ds-btn--lg { font-size: var(--text-body); padding: 0 var(--space-6); min-height: var(--control-lg); }
 .ds-btn--full { width: 100%; }
-.ds-btn--icon-only { padding: 0; width: 44px; }
-.ds-btn--icon-only.ds-btn--sm { width: 34px; }
+.ds-btn--icon-only { padding: 0; width: var(--control-md); }
+.ds-btn--icon-only.ds-btn--sm { width: var(--control-sm); }
 
 /* On dark surfaces the ghost/secondary variants invert. */
 .ds-on-dark .ds-btn--ghost,
@@ -89,35 +89,34 @@
 /* ▼ EDIT: form fields: labels, inputs and dropdowns (height, border, focus ring) */
 .ds-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--space-4); min-width: 0; }
 
+/* Sentence-case labels: easier to scan in long forms than all-caps. */
 .ds-field__label {
-  font-size: var(--text-label);
+  font-size: var(--text-small);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text-strong-muted);
 }
 .ds-field__required { color: var(--danger-text); margin-left: 3px; }
 
 .ds-control { position: relative; display: flex; align-items: center; }
-.ds-control__icon { position: absolute; left: 14px; color: var(--text-muted); pointer-events: none; }
-.ds-control--icon .ds-input { padding-left: 42px; }
+.ds-control__icon { position: absolute; left: 12px; color: var(--text-muted); pointer-events: none; }
+.ds-control--icon .ds-input { padding-left: 38px; }
 .ds-control__chevron { position: absolute; right: 12px; color: var(--text-muted); pointer-events: none; }
 
 .ds-input,
 .ds-select {
   font-family: inherit;
-  font-size: var(--text-body);
+  font-size: var(--text-secondary);
   color: var(--text);
   background: var(--surface);
-  padding: 0 var(--space-4);
-  min-height: 44px;
+  padding: 0 var(--space-3);
+  min-height: var(--control-md);
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-input);
   width: 100%;
   transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 .ds-select { appearance: none; padding-right: 40px; cursor: pointer; }
-.ds-textarea { padding: var(--space-3) var(--space-4); min-height: 96px; resize: vertical; line-height: 1.5; }
+.ds-textarea { padding: var(--space-2) var(--space-3); min-height: 96px; resize: vertical; line-height: 1.5; }
 
 .ds-input::placeholder { color: var(--text-placeholder); }
 .ds-input:hover:not(:disabled),
@@ -128,6 +127,21 @@
 .ds-input:disabled,
 .ds-select:disabled { background: var(--surface-muted); color: var(--text-muted); cursor: not-allowed; }
 .ds-input[readonly] { background: var(--surface-muted); }
+/* Native multi-file picker (e.g. worker reference photos): same element, styled button. */
+.ds-input[type='file'] { padding: 5px 6px; cursor: pointer; color: var(--text-muted); font-size: var(--text-small); }
+.ds-input[type='file']::file-selector-button {
+  margin-right: var(--space-3);
+  padding: 0 var(--space-3);
+  min-height: 28px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ds-input[type='file']:hover::file-selector-button { border-color: var(--border-hover); background: var(--surface-sunken); }
 
 .ds-input--error,
 .ds-select--error { border-color: var(--danger); }
@@ -189,7 +203,7 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-sm);
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--space-5, 20px);
   overflow: hidden;
   transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
@@ -203,24 +217,24 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3) var(--space-4);
-  padding: var(--space-4) var(--space-6);
+  padding: 14px var(--space-5, 20px);
   border-bottom: 1px solid var(--border);
 }
 .ds-card__heading { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .ds-card__icon {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
   background: var(--accent-soft-solid);
   color: var(--accent-strong);
   flex-shrink: 0;
 }
-.ds-card__title { margin: 0; font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
-.ds-card__subtitle { margin: 2px 0 0; font-size: 0.8125rem; color: var(--text-muted); }
+.ds-card__title { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
+.ds-card__subtitle { margin: 2px 0 0; font-size: var(--text-small); color: var(--text-muted); }
 /* ▼ EDIT: inner padding of every card/panel (the space around a panel's content) */
-.ds-card__body { padding: var(--space-6); }
+.ds-card__body { padding: var(--space-5, 20px); }
 .ds-card__body--flush { padding: 0; }
 
 .ds-card--dark {
@@ -296,7 +310,7 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
 .ds-table th,
 .ds-table td {
   text-align: left;
-  padding: 14px var(--space-4);
+  padding: 11px var(--space-4);
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -306,13 +320,31 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   z-index: 1;
   background: var(--surface-muted);
   color: var(--text-muted);
-  font-size: var(--text-label);
-  font-weight: 600;
-  letter-spacing: 0.05em;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  box-shadow: inset 0 -1px 0 var(--border);
+  border-bottom: none;
 }
 .ds-table td { font-variant-numeric: tabular-nums; }
+/* Thumbnails in cells (alert frames, media) keep a fixed box even when the file
+   can't load, so a broken image's alt text can't stretch the row. The alt text
+   stays available to screen readers. */
+.ds-table td a > img,
+.ds-table td > img {
+  display: block;
+  width: 64px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--surface-sunken);
+  overflow: hidden;
+  font-size: 0;
+}
 .ds-table tbody tr:last-child td { border-bottom: none; }
 .ds-table tbody tr { transition: background-color var(--dur-fast) var(--ease); }
 .ds-table--hover tbody tr:hover { background: var(--surface-muted); }
@@ -338,7 +370,7 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   font-size: var(--text-label);
   font-weight: 600;
   line-height: 1;
-  padding: 5px 10px;
+  padding: 4px 9px;
   border-radius: var(--radius-full);
   white-space: nowrap;
 }
@@ -385,7 +417,7 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  z-index: 80;
+  z-index: var(--z-modal);
   animation: ds-fade var(--dur) var(--ease);
 }
 /* ▼ EDIT: popup dialog width, corners and animation */
@@ -401,8 +433,8 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   animation: ds-pop var(--dur-slow) var(--ease);
 }
 .ds-modal:focus { outline: none; }
-.ds-modal__header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-6) var(--space-6) var(--space-4); }
-.ds-modal__title { margin: 0; font-size: 1.25rem; }
+.ds-modal__header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-5) var(--space-6) var(--space-4); }
+.ds-modal__title { margin: 0; font-size: 1.125rem; font-family: var(--font-family); font-weight: 600; letter-spacing: -0.01em; }
 .ds-modal__body { padding: 0 var(--space-6) var(--space-6); overflow-y: auto; }
 .ds-modal__footer {
   display: flex;
@@ -428,15 +460,21 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
 }
 .ds-modal__close:hover { background: var(--surface-sunken); color: var(--text); }
 
+/* ---------- Confirm dialog (useConfirm) ---------- */
+.ds-confirm { display: flex; gap: var(--space-4); align-items: flex-start; }
+.ds-confirm p { margin: 0; padding-top: 6px; color: var(--text-strong-muted); }
+.ds-confirm__icon { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: var(--radius-button); background: var(--danger-soft); color: var(--danger-text); }
+
 /* ---------- Toast ---------- */
 .ds-toast-region {
   position: fixed;
-  top: var(--space-4);
+  /* Below the sticky top bar, so toasts never cover its menus. */
+  top: calc(var(--header-height) + var(--space-3));
   right: var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  z-index: 90;
+  z-index: var(--z-toast);
   width: min(400px, calc(100vw - var(--space-8)));
 }
 /* ▼ EDIT: notification pop-ups (top-right): colours and size */
@@ -539,7 +577,8 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   margin-bottom: var(--space-6);
 }
 .ds-page-header__text { min-width: 0; }
-.ds-page-header__title { margin: 0; font-size: var(--text-hero); letter-spacing: -0.03em; }
+/* App page titles are sans: the display serif is kept for hero banners. */
+.ds-page-header__title { margin: 0; font-family: var(--font-family); font-size: var(--text-page-title); font-weight: 700; letter-spacing: -0.025em; }
 .ds-page-header__subtitle { margin: var(--space-2) 0 0; color: var(--text-muted); max-width: 64ch; }
 .ds-eyebrow { font-size: var(--text-label); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent-strong); margin-bottom: var(--space-2); }
 .ds-on-dark .ds-eyebrow { color: var(--accent); }
@@ -575,14 +614,12 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
 .ds-on-dark .ds-empty__message { color: var(--text-muted-on-dark); }
 
 /* ---------- Tabs ---------- */
+/* Underline tabs: the enterprise convention for switching views of one record. */
 .ds-tabs {
   position: relative;
   display: flex;
-  gap: 4px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
   max-width: 100%;
@@ -590,11 +627,11 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
 .ds-tabs::-webkit-scrollbar { display: none; }
 .ds-tabs__indicator {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
+  bottom: 0;
   left: 0;
-  border-radius: 10px;
-  background: var(--surface-dark);
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
   transition: transform var(--dur-slow) var(--ease), width var(--dur-slow) var(--ease);
 }
 .ds-tabs__tab {
@@ -603,10 +640,10 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 40px;
-  padding: 0 var(--space-4);
+  min-height: 42px;
+  padding: 0 var(--space-3);
   border: none;
-  border-radius: 10px;
+  border-radius: 6px 6px 0 0;
   background: transparent;
   color: var(--text-muted);
   font: inherit;
@@ -614,12 +651,12 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--dur) var(--ease);
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
-.ds-tabs__tab:hover { color: var(--text); }
+.ds-tabs__tab:hover { color: var(--text); background: var(--surface-sunken); }
 .ds-tabs__tab--active,
-.ds-tabs__tab--active:hover { color: var(--text-on-dark); }
-.ds-tabs__tab--active .ds-icon { color: var(--accent); }
+.ds-tabs__tab--active:hover { color: var(--text); background: transparent; }
+.ds-tabs__tab--active .ds-icon { color: var(--accent-strong); }
 .ds-tabs__badge {
   min-width: 20px;
   padding: 2px 6px;
@@ -632,12 +669,12 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
 }
 
 /* ---------- Segmented control ---------- */
-.ds-segmented { display: inline-flex; padding: 4px; gap: 2px; background: var(--surface-sunken); border-radius: 12px; }
+.ds-segmented { display: inline-flex; flex-wrap: wrap; padding: 3px; gap: 2px; background: var(--surface-sunken); border-radius: var(--radius-button); }
 .ds-segmented__option {
-  min-height: 36px;
-  padding: 0 var(--space-4);
+  min-height: 32px;
+  padding: 0 var(--space-3);
   border: none;
-  border-radius: 9px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   font: inherit;
@@ -670,6 +707,7 @@ input[type='radio'] { accent-color: var(--accent-strong); width: 18px; height: 1
   .ds-grid--3,
   .ds-grid--4 { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   .ds-card__body { padding: var(--space-4); }
+  .ds-card__body--flush { padding: 0; }
   .ds-card__header { padding: var(--space-4); }
   .ds-stat { padding: var(--space-4); }
   .ds-stat__value { font-size: 1.625rem; }

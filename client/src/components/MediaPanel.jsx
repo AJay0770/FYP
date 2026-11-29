@@ -1,10 +1,22 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import api from '../api/axios'
 import socket, { joinProjectRoom } from '../api/socket'
 import { AuthContext } from '../context/AuthContext'
-import { Badge, Button, Card, Input, Modal, Table, ToastRegion, useToasts } from '../components/ui'
+import {
+  Badge, Button, Card, EmptyState, ErrorState, FileInput, Icon, Input, Modal, SegmentedControl, Skeleton, Table, ToastRegion, useConfirm, useToasts,
+} from '../components/ui'
 
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp'])
+const VIEW_KEY = 'bs360.mediaView'
+
+// A layout preference only, so blocked storage just falls back to the gallery.
+function readView() {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'grid'
+  } catch {
+    return 'grid'
+  }
+}
 
 function inferMediaType(file) {
   const ext = file.name.split('.').pop()?.toLowerCase()
@@ -19,6 +31,7 @@ export default function MediaPanel({ projectId, token }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const { toasts, push, dismiss } = useToasts()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [uploadOpen, setUploadOpen] = useState(false)
   const [file, setFile] = useState(null)
@@ -26,7 +39,8 @@ export default function MediaPanel({ projectId, token }) {
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [deletingId, setDeletingId] = useState(null)
-  const fileInputRef = useRef(null)
+  const [sourceFilter, setSourceFilter] = useState('ALL')
+  const [view, setView] = useState(readView)
 
   const load = async () => {
     setLoading(true)
@@ -112,7 +126,12 @@ export default function MediaPanel({ projectId, token }) {
   }
 
   const handleDelete = async (asset) => {
-    if (!window.confirm(`Delete ${asset.caption ? `"${asset.caption}"` : 'this media item'}? This cannot be undone.`)) return
+    const ok = await confirm({
+      title: 'Delete media',
+      message: `Delete ${asset.caption ? `"${asset.caption}"` : 'this media item'}? This cannot be undone.`,
+      confirmLabel: 'Delete media',
+    })
+    if (!ok) return
 
     setDeletingId(asset.id)
     try {
@@ -126,15 +145,52 @@ export default function MediaPanel({ projectId, token }) {
     }
   }
 
+  const visible = sourceFilter === 'ALL' ? assets : assets.filter((a) => (sourceFilter === 'CLIP' ? a.source === 'CLIP_RECORDING' : a.source !== 'CLIP_RECORDING'))
+  const clipCount = assets.filter((a) => a.source === 'CLIP_RECORDING').length
+
+  const changeView = (next) => {
+    setView(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      /* preference just won't persist */
+    }
+  }
+
+  // Same three actions in both views.
+  const actions = (a) => (
+    <>
+      <Button size="sm" variant="ghost" icon="eye" onClick={() => window.open(a.url, '_blank', 'noopener')}>
+        Open
+      </Button>
+      {canManage && (
+        <Button size="sm" variant="ghost" icon="send" onClick={() => handleShare(a)}>
+          Share to chat
+        </Button>
+      )}
+      {canManage && (
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="trash-2"
+          disabled={deletingId === a.id}
+          onClick={() => handleDelete(a)}
+        >
+          {deletingId === a.id ? 'Deleting…' : 'Delete'}
+        </Button>
+      )}
+    </>
+  )
+
   const columns = [
     {
       key: 'preview',
       header: '',
       render: (a) =>
         a.type === 'IMAGE' ? (
-          <img src={a.url} alt={a.caption || 'media'} style={{ width: 64, height: 48, objectFit: 'cover', borderRadius: 4 }} />
+          <img src={a.url} alt={a.caption || 'media'} />
         ) : (
-          <video src={a.url} style={{ width: 64, height: 48, objectFit: 'cover', borderRadius: 4 }} muted />
+          <video src={a.url} className="media__table-video" muted />
         ),
     },
     { key: 'caption', header: 'Caption', render: (a) => a.caption || <span className="ds-muted">—</span> },
@@ -149,49 +205,97 @@ export default function MediaPanel({ projectId, token }) {
     {
       key: 'actions',
       header: '',
-      render: (a) => (
-        <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
-          <Button size="sm" variant="ghost" onClick={() => window.open(a.url, '_blank', 'noopener')}>
-            Open
-          </Button>
-          {canManage && (
-            <Button size="sm" variant="ghost" onClick={() => handleShare(a)}>
-              Share to chat
-            </Button>
-          )}
-          {canManage && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={deletingId === a.id}
-              onClick={() => handleDelete(a)}
-            >
-              {deletingId === a.id ? 'Deleting…' : 'Delete'}
-            </Button>
-          )}
-        </div>
-      ),
+      align: 'right',
+      render: (a) => <div className="media__actions">{actions(a)}</div>,
     },
   ]
 
   return (
     <Card
       title="Media"
-      subtitle="Recorded clips and shared images/videos for this project"
+      icon="image"
+      subtitle={loading ? 'Recorded clips and shared images/videos for this project' : `${assets.length} item(s) · ${clipCount} camera clip(s)`}
       actions={
-        canManage && (
-          <Button size="sm" onClick={openUploadForm}>
-            Upload media
-          </Button>
-        )
+        <>
+          <SegmentedControl
+            label="Media source"
+            value={sourceFilter}
+            onChange={setSourceFilter}
+            options={[{ value: 'ALL', label: 'All' }, { value: 'UPLOAD', label: 'Uploads' }, { value: 'CLIP', label: 'Camera clips' }]}
+          />
+          <div className="projects-view" role="group" aria-label="Layout">
+            <button type="button" aria-pressed={view === 'grid'} onClick={() => changeView('grid')} title="Gallery">
+              <Icon name="layout-grid" size={16} /><span className="ds-visually-hidden">Gallery</span>
+            </button>
+            <button type="button" aria-pressed={view === 'table'} onClick={() => changeView('table')} title="List">
+              <Icon name="list" size={16} /><span className="ds-visually-hidden">List</span>
+            </button>
+          </div>
+          {canManage && (
+            <Button size="sm" icon="upload" onClick={openUploadForm}>
+              Upload media
+            </Button>
+          )}
+        </>
       }
     >
       <ToastRegion toasts={toasts} onDismiss={dismiss} />
+      {confirmDialog}
 
-      {loading && <p className="ds-muted">Loading…</p>}
-      {!loading && error && <p className="ds-field__error" role="alert">{error}</p>}
+      {!loading && error && <ErrorState message={error} onRetry={load} compact />}
+
+      {!error && loading && (
+        <div className="media-grid" aria-busy="true">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} height={220} radius={12} />)}
+        </div>
+      )}
+
+      {!error && !loading && visible.length === 0 && (
+        <EmptyState
+          compact
+          icon="image"
+          title={assets.length ? 'Nothing of this type' : 'No media yet'}
+          message={assets.length ? undefined : canManage ? 'Upload photos or videos, or record a clip from Live monitoring.' : 'Photos, videos and recorded clips will appear here.'}
+          action={!assets.length && canManage ? <Button size="sm" icon="upload" onClick={openUploadForm}>Upload media</Button> : undefined}
+        />
+      )}
+
+      {/* ▼ EDIT: media gallery tiles (styles: App.css "Media library") */}
+      {!error && !loading && visible.length > 0 && view === 'grid' && (
+        <ul className="media-grid">
+          {visible.map((a) => (
+            <li key={a.id} className="media-tile">
+              <div className="media-tile__preview">
+                {a.type === 'IMAGE' ? (
+                  <img src={a.url} alt={a.caption || 'Project photo'} loading="lazy" />
+                ) : (
+                  <>
+                    <video src={a.url} muted preload="metadata" aria-label={a.caption || 'Project video'} />
+                    <span className="media-tile__play" aria-hidden="true"><Icon name="play" size={18} /></span>
+                  </>
+                )}
+                <span className="media-tile__badge">
+                  <Badge variant={a.source === 'CLIP_RECORDING' ? 'info' : 'neutral'} icon={a.source === 'CLIP_RECORDING' ? 'video' : 'upload'}>
+                    {a.source === 'CLIP_RECORDING' ? 'Camera clip' : 'Upload'}
+                  </Badge>
+                </span>
+              </div>
+              <div className="media-tile__body">
+                <strong className="media-tile__caption">{a.caption || <span className="ds-muted">No caption</span>}</strong>
+                <span className="ds-caption">
+                  {[a.camera?.name, a.uploadedBy?.name, new Date(a.createdAt).toLocaleString()].filter(Boolean).join(' · ')}
+                </span>
+              </div>
+              <div className="media-tile__actions">{actions(a)}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* ▼ EDIT: media library table - columns in "const columns" above */}
-      {!loading && !error && <Table columns={columns} rows={assets} empty="No media yet" hover={false} />}
+      {!error && !loading && visible.length > 0 && view === 'table' && (
+        <Table columns={columns} rows={visible} empty="No media yet" hover={false} />
+      )}
 
       <Modal
         open={uploadOpen}
@@ -210,16 +314,13 @@ export default function MediaPanel({ projectId, token }) {
       >
         <form onSubmit={handleUpload} noValidate>
           {uploadError && <p className="ds-field__error" role="alert">{uploadError}</p>}
-          <div className="ds-field">
-            <label className="ds-field__label" htmlFor="media-file">File</label>
-            <input
-              id="media-file"
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,video/mp4,video/quicktime"
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
-            />
-          </div>
+          <FileInput
+            id="media-file"
+            label="File"
+            accept="image/*,video/mp4,video/quicktime"
+            hint="Photos, or MP4 / MOV video"
+            onChange={(e) => setFile(e.target.files?.[0] || null)}
+          />
           <Input
             label="Caption (optional)"
             placeholder="Foundation pour, north wall"

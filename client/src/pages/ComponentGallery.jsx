@@ -17,6 +17,7 @@ const SWATCHES = [
   ['bg', colors.bg], ['surface', colors.surface], ['surface-dark', colors.surfaceDark], ['surface-dark-2', colors.surfaceDark2],
   ['text', colors.text], ['text-muted', colors.textMuted], ['border', colors.border], ['accent', colors.accent],
   ['accent-strong', colors.accentStrong], ['success', colors.success], ['warning', colors.warning], ['danger', colors.danger], ['info', colors.info],
+  ['chart-gold (series 1)', colors.chartGold], ['chart-steel (series 2)', colors.chartSteel],
 ]
 
 const SAMPLE_ROWS = [
@@ -54,7 +55,6 @@ export default function ComponentGallery({ onBack }) {
         eyebrow="Design system"
         title="Component gallery"
         subtitle="Every token, component and state in the BuildSite 360 UI kit. Tab through the page to check focus rings."
-        breadcrumb={onBack ? <><button type="button" onClick={onBack}>Projects</button><Icon name="chevron-right" size={14} /><span>Components</span></> : null}
         actions={onBack ? <Button variant="secondary" icon="arrow-left" onClick={onBack}>Back</Button> : null}
       />
 

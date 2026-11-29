@@ -2,7 +2,8 @@ import { useEffect, useState, useContext } from 'react'
 import api from '../api/axios'
 import { joinProjectRoom } from '../api/socket'
 import { AuthContext } from '../context/AuthContext'
-import { Badge, Button, Card, Input, Row, Table, ToastRegion, useToasts } from '../components/ui'
+import { Badge, Button, Card, ErrorState, Icon, Input, SegmentedControl, StatCard, Table, ToastRegion, useConfirm, useToasts } from '../components/ui'
+import { formatDate, formatInt } from '../utils/format'
 import AttendanceScan from '../components/AttendanceScan'
 
 const RANGES = ['daily', 'weekly', 'monthly']
@@ -16,7 +17,7 @@ function fileToBase64(file) {
   })
 }
 
-export default function AttendancePage({ projectId }) {
+export default function AttendancePage({ projectId, onOpenMonitoring }) {
   const { user, token } = useContext(AuthContext)
   const [range, setRange] = useState('daily')
   const [summary, setSummary] = useState(null)
@@ -34,6 +35,7 @@ export default function AttendancePage({ projectId }) {
   const [workersError, setWorkersError] = useState('')
   const [deletingWorkerId, setDeletingWorkerId] = useState(null)
   const { toasts, push, dismiss } = useToasts()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const canEnroll = user?.role === 'ADMIN' || user?.role === 'ENGINEER'
 
@@ -104,7 +106,13 @@ export default function AttendancePage({ projectId }) {
   }
 
   const handleDeleteWorker = async (worker) => {
-    if (!window.confirm(`Remove ${worker.name} (${worker.employeeId})? This also deletes their attendance history.`)) return
+    const ok = await confirm({
+      title: 'Remove worker',
+      message: `Remove ${worker.name} (${worker.employeeId})? This also deletes their attendance history.`,
+      confirmLabel: 'Remove worker',
+      icon: 'user-minus',
+    })
+    if (!ok) return
 
     setDeletingWorkerId(worker.id)
     try {
@@ -124,11 +132,13 @@ export default function AttendancePage({ projectId }) {
     {
       key: 'daysPresent',
       header: 'Days present',
+      align: 'right',
       render: (r) => <Badge variant={r.daysPresent > 0 ? 'success' : 'neutral'}>{r.daysPresent}</Badge>,
     },
     {
       key: 'avgMatchConfidence',
       header: 'Avg confidence',
+      align: 'right',
       render: (r) => (r.avgMatchConfidence !== null ? r.avgMatchConfidence.toFixed(3) : '—'),
     },
     {
@@ -149,6 +159,7 @@ export default function AttendancePage({ projectId }) {
         <Button
           size="sm"
           variant="ghost"
+          icon="user-minus"
           disabled={deletingWorkerId === r.id}
           onClick={() => handleDeleteWorker(r)}
         >
@@ -158,78 +169,108 @@ export default function AttendancePage({ projectId }) {
     },
   ]
 
+  const periodLabel = summary ? `${formatDate(summary.from)} – ${formatDate(summary.to)}` : ''
+
   return (
-    <Card
-      title="Attendance"
-      subtitle={summary ? `${summary.totalCheckins} check-in(s), ${summary.uniqueWorkers} worker(s)` : undefined}
-      actions={
-        <Row>
-          {RANGES.map((r) => (
-            <Button
-              key={r}
-              size="sm"
-              variant={range === r ? 'primary' : 'secondary'}
-              onClick={() => setRange(r)}
-              aria-pressed={range === r}
-            >
-              {r}
-            </Button>
-          ))}
-        </Row>
-      }
-    >
+    <div className="attendance">
       <ToastRegion toasts={toasts} onDismiss={dismiss} />
+      {confirmDialog}
 
-      {loading && <p className="ds-muted">Loading attendance…</p>}
-      {!loading && error && <p className="ds-field__error" role="alert">{error}</p>}
+      {/* ▼ EDIT: attendance summary tiles (all from the attendance / workers responses) */}
+      <div className="attendance__kpis">
+        <StatCard icon="user-check" label="Check-ins" value={summary?.totalCheckins} loading={loading} sub={periodLabel || ' '} />
+        <StatCard
+          icon="hard-hat"
+          label="Workers present"
+          value={summary?.uniqueWorkers}
+          loading={loading}
+          sub={canEnroll && !workersError ? `of ${formatInt(workers.length)} enrolled` : 'At least one check-in'}
+        />
+        {canEnroll && (
+          <StatCard icon="users" label="Enrolled workers" value={workersError ? null : workers.length} sub="With a saved face" />
+        )}
+      </div>
 
-      {/* ▼ EDIT: attendance table - columns are in "const columns" above */}
-      {!loading && !error && summary && (
-        <Table columns={columns} rows={summary.workers} empty="No check-ins in this period" hover={false} />
-      )}
+      <div className={canEnroll ? 'attendance__grid' : undefined}>
+        <Card
+          title="Attendance"
+          icon="user-check"
+          subtitle={summary ? `${summary.totalCheckins} check-in(s), ${summary.uniqueWorkers} worker(s)` : undefined}
+          actions={
+            <SegmentedControl
+              label="Attendance period"
+              value={range}
+              onChange={setRange}
+              options={RANGES.map((r) => ({ value: r, label: r }))}
+            />
+          }
+          flush
+        >
+          {!loading && error && <div className="attendance__pad"><ErrorState message={error} onRetry={() => loadAttendance(range)} compact /></div>}
 
-      {/* ▼ EDIT: the Detect & mark attendance box lives in components/AttendanceScan.jsx */}
-      {canEnroll && <AttendanceScan projectId={projectId} onDone={() => loadAttendance(range)} />}
+          {/* ▼ EDIT: attendance table - columns are in "const columns" above */}
+          {!error && (
+            <Table
+              columns={columns}
+              rows={summary?.workers || []}
+              loading={loading}
+              empty="No check-ins in this period"
+              hover={false}
+            />
+          )}
+        </Card>
+
+        {/* ▼ EDIT: the Detect & mark attendance box lives in components/AttendanceScan.jsx */}
+        {canEnroll && (
+          <div className="attendance__scan">
+            <AttendanceScan projectId={projectId} onDone={() => loadAttendance(range)} onOpenMonitoring={onOpenMonitoring} />
+          </div>
+        )}
+      </div>
 
       {canEnroll && (
-        <details style={{ marginTop: 'var(--space-lg)' }}>
-          {/* ▼ EDIT: the "Enroll a worker" section title and form below */}
-          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Enroll a worker</summary>
-          <form onSubmit={handleEnroll} style={{ marginTop: 'var(--space-md)', maxWidth: 460 }}>
-            {enrollError && <p className="ds-field__error" role="alert">{enrollError}</p>}
-            {enrollSuccess && <p className="ds-field__hint" role="status">{enrollSuccess}</p>}
+        <Card title="Workforce" icon="hard-hat" subtitle="Enroll workers with reference photos so face recognition can check them in.">
+          <div className="attendance__workforce">
+            {/* ▼ EDIT: the "Enroll a worker" form */}
+            <form onSubmit={handleEnroll} className="attendance__enroll">
+              <h4 className="attendance__subtitle">Enroll a worker</h4>
+              {enrollError && <p className="ds-field__error" role="alert">{enrollError}</p>}
+              {enrollSuccess && <p className="attendance__success" role="status"><Icon name="circle-check" size={16} />{enrollSuccess}</p>}
 
-            <Input
-              label="Worker name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-            <Input
-              label="Employee ID"
-              value={employeeId}
-              onChange={(e) => setEmployeeId(e.target.value)}
-              required
-            />
-            <Input
-              label="Reference photos"
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={(e) => setPhotos(Array.from(e.target.files))}
-              hint="Around 10 photos across different lighting gives the most reliable match"
-            />
-            <p className="ds-caption">{photos.length} photo(s) selected</p>
-            <Button type="submit" disabled={enrolling || photos.length === 0}>
-              {enrolling ? 'Enrolling…' : 'Enroll worker'}
-            </Button>
-          </form>
+              <Input
+                label="Worker name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+              <Input
+                label="Employee ID"
+                value={employeeId}
+                onChange={(e) => setEmployeeId(e.target.value)}
+                required
+              />
+              <Input
+                label="Reference photos"
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => setPhotos(Array.from(e.target.files))}
+                hint="Around 10 photos across different lighting gives the most reliable match"
+              />
+              <p className="ds-caption">{photos.length} photo(s) selected</p>
+              <Button type="submit" icon="user-plus" disabled={enrolling || photos.length === 0}>
+                {enrolling ? 'Enrolling…' : 'Enroll worker'}
+              </Button>
+            </form>
 
-          <h4 style={{ marginTop: 'var(--space-lg)' }}>Enrolled workers</h4>
-          {workersError && <p className="ds-field__error" role="alert">{workersError}</p>}
-          <Table columns={workerColumns} rows={workers} empty="No workers enrolled yet" hover={false} />
-        </details>
+            <div className="attendance__enrolled">
+              <h4 className="attendance__subtitle">Enrolled workers <span className="ds-caption">({formatInt(workers.length)})</span></h4>
+              {workersError && <p className="ds-field__error" role="alert">{workersError}</p>}
+              <Table columns={workerColumns} rows={workers} empty="No workers enrolled yet" hover={false} />
+            </div>
+          </div>
+        </Card>
       )}
-    </Card>
+    </div>
   )
 }

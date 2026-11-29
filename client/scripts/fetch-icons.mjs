@@ -77,6 +77,11 @@ const ICONS = {
   'pause': 'pause',
   'square': 'stop',
   'percent': 'confidence',
+  'bell': 'notifications',
+  'folder-kanban': 'projects (sidebar)',
+  'chevrons-up-down': 'project switcher',
+  'layout-grid': 'card view',
+  'list': 'table view',
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url))

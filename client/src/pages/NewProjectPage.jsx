@@ -6,6 +6,7 @@ import {
 } from '../components/ui'
 import { PASSWORD_HINT, isPasswordValid, passwordProblem } from '../utils/password'
 import { sourceHint } from '../components/useCameraDevice'
+import { formatDate, formatPKR } from '../utils/format'
 import './NewProjectPage.css'
 
 const ZONES = [
@@ -116,22 +117,37 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
   const engineerReady = !isAdmin || engineerMode === 'existing' || (newEngineer.name.trim() && newEngineer.email.trim() && isPasswordValid(newEngineer.password))
   const canSubmit = details.name.trim() && details.address.trim() && details.expectedCompletionDate && details.budgetEstimate !== '' && clientReady && engineerReady && !unnamedCameras
 
+  // Summary panel: a read-out of the form above plus the same conditions
+  // canSubmit uses, so the user can see what is still missing.
+  const namedCameras = cameras.filter((c) => c.name.trim()).length
+  const chosenClient = clients?.find((c) => c.id === clientId)
+  const clientSummary = clientMode === 'existing'
+    ? chosenClient ? chosenClient.name : null
+    : newClient.name.trim() ? `${newClient.name.trim()} (new account)` : null
+  const engineerSummary = engineerMode === 'existing'
+    ? engineerIds.length ? `${engineerIds.length} selected` : 'None yet (optional)'
+    : newEngineer.name.trim() ? `${newEngineer.name.trim()} (new account)` : null
+  const checklist = [
+    { label: 'Project name', done: Boolean(details.name.trim()) },
+    { label: 'Address', done: Boolean(details.address.trim()) },
+    { label: 'Expected completion date', done: Boolean(details.expectedCompletionDate) },
+    { label: 'Budget', done: details.budgetEstimate !== '' },
+    { label: 'Every camera named', done: !unnamedCameras },
+    { label: clientMode === 'existing' ? 'Client selected' : 'New client details', done: Boolean(clientReady) },
+    ...(isAdmin && engineerMode === 'new' ? [{ label: 'New engineer details', done: Boolean(engineerReady) }] : []),
+  ]
+  const remaining = checklist.filter((c) => !c.done).length
+
   return (
     <div className="new-project">
       <PageHeader
         eyebrow="New project"
         title="Create a project"
         subtitle="Add the basics now. Materials, workers, site updates and everything else are added from the project's page."
-        breadcrumb={<><button type="button" onClick={onCancel}>Projects</button><Icon name="chevron-right" size={14} /><span>New project</span></>}
-        actions={quota && quota.limit != null ? (
-          <span className="new-project__quota">
-            <Icon name="building-2" size={16} />
-            {quota.current} of {quota.limit} open projects
-          </span>
-        ) : null}
       />
 
-      <form onSubmit={handleSubmit} noValidate>
+      <div className="new-project__layout">
+      <form id="new-project-form" className="new-project__form" onSubmit={handleSubmit} noValidate>
         {/* ▼ EDIT: New project form: "Project details" card (fields: name, address, dates, budget) */}
         <Card title="Project details" icon="building-2" className="ds-enter" style={{ '--i': 0 }}>
           <Input label="Project name" required value={details.name} onChange={setDetail('name')} placeholder="e.g. Riverside Tower Phase 2" maxLength={120} />
@@ -284,12 +300,61 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
 
         {error && <p className="ds-field__error new-project__error" role="alert"><Icon name="circle-alert" size={16} /> {error}</p>}
 
-        {/* ▼ EDIT: Cancel / Create project buttons at the bottom (styles: NewProjectPage.css) */}
+        {/* ▼ EDIT: Cancel / Create project buttons at the bottom - shown on small screens; wide screens use the summary panel (styles: NewProjectPage.css) */}
         <div className="new-project__actions">
           <Button variant="ghost" onClick={onCancel}>Cancel</Button>
           <Button type="submit" size="lg" icon="plus" loading={saving} disabled={!canSubmit}>Create project</Button>
         </div>
       </form>
+
+      {/* ▼ EDIT: summary panel beside the form */}
+      <aside className="new-project__aside" aria-label="Project summary">
+        <div className="ds-card new-project__summary">
+          <div className="new-project__summary-head">
+            <h2>Summary</h2>
+            {quota && quota.limit != null && (
+              <span className="new-project__quota">
+                <Icon name="building-2" size={14} />
+                {quota.current} of {quota.limit} open projects
+              </span>
+            )}
+          </div>
+
+          <dl className="new-project__facts">
+            <div><dt>Project</dt><dd>{details.name.trim() || <span className="ds-muted">Not set</span>}</dd></div>
+            <div><dt>Address</dt><dd>{details.address.trim() || <span className="ds-muted">Not set</span>}</dd></div>
+            <div>
+              <dt>Schedule</dt>
+              <dd>{formatDate(details.startDate)} – {details.expectedCompletionDate ? formatDate(details.expectedCompletionDate) : <span className="ds-muted">completion not set</span>}</dd>
+            </div>
+            <div><dt>Budget</dt><dd className="ds-num">{details.budgetEstimate !== '' ? formatPKR(details.budgetEstimate) : <span className="ds-muted">Not set</span>}</dd></div>
+            <div><dt>Cameras</dt><dd>{namedCameras ? `${namedCameras} named` : <span className="ds-muted">None (add later if you like)</span>}</dd></div>
+            <div><dt>Client</dt><dd>{clientSummary || <span className="ds-muted">Not chosen</span>}</dd></div>
+            {isAdmin && <div><dt>Engineers</dt><dd>{engineerSummary || <span className="ds-muted">Not complete</span>}</dd></div>}
+          </dl>
+
+          <div className="new-project__checklist">
+            <p className="new-project__checklist-title">
+              {remaining === 0 ? 'Ready to create' : `${remaining} item${remaining === 1 ? '' : 's'} still needed`}
+            </p>
+            <ul>
+              {checklist.map((c) => (
+                <li key={c.label} className={c.done ? 'is-done' : undefined}>
+                  <Icon name={c.done ? 'circle-check' : 'circle-alert'} size={15} />
+                  {c.label}
+                  <span className="ds-visually-hidden">{c.done ? ' — done' : ' — still needed'}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="new-project__summary-actions">
+            <Button type="submit" form="new-project-form" icon="plus" fullWidth loading={saving} disabled={!canSubmit}>Create project</Button>
+            <Button variant="ghost" fullWidth onClick={onCancel}>Cancel</Button>
+          </div>
+        </div>
+      </aside>
+      </div>
 
       <Modal
         open={Boolean(limitMessage)}

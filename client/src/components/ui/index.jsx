@@ -9,6 +9,7 @@
  * against the old API keep working); new props are optional.
  */
 import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import Icon from '../icons/Icon'
 import './ui.css'
 
@@ -534,7 +535,9 @@ export function Modal({ open, title, onClose, footer, children }) {
 
   if (!open) return null
 
-  return (
+  // Portalled to <body> so a dialog is never clipped or hidden by the panel
+  // that opened it (cards clip overflow; inactive project sections are hidden).
+  return createPortal(
     <div className="ds-modal__overlay" onClick={onClose} role="presentation">
       <div
         className="ds-modal"
@@ -554,8 +557,47 @@ export function Modal({ open, title, onClose, footer, children }) {
         <div className="ds-modal__body">{children}</div>
         {footer && <footer className="ds-modal__footer">{footer}</footer>}
       </div>
-    </div>
+    </div>,
+    document.body
   )
+}
+
+/* ------------------------------------------------------------ Confirm */
+
+/**
+ * Styled replacement for window.confirm with the same contract: `await
+ * confirm({...})` resolves true only when the user presses the confirm
+ * button; Cancel, Escape or clicking outside resolve false. Render `dialog`
+ * once in the component that calls it.
+ */
+export function useConfirm() {
+  const [request, setRequest] = useState(null) // { title, message, confirmLabel, icon, resolve }
+  const confirm = useCallback((options) => new Promise((resolve) => setRequest({ ...options, resolve })), [])
+  const settle = (result) => {
+    request?.resolve(result)
+    setRequest(null)
+  }
+  const dialog = (
+    <Modal
+      open={Boolean(request)}
+      title={request?.title || 'Are you sure?'}
+      onClose={() => settle(false)}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => settle(false)}>Cancel</Button>
+          <Button variant="danger" icon={request?.icon || 'trash-2'} onClick={() => settle(true)}>
+            {request?.confirmLabel || 'Confirm'}
+          </Button>
+        </>
+      }
+    >
+      <div className="ds-confirm">
+        <span className="ds-confirm__icon" aria-hidden="true"><Icon name="triangle-alert" size={20} /></span>
+        <p>{request?.message}</p>
+      </div>
+    </Modal>
+  )
+  return { confirm, dialog }
 }
 
 /* ----------------------------------------------------------------- Toast */
@@ -592,12 +634,16 @@ export function Toast({ variant = 'info', title, message, onDismiss, duration })
  */
 export function ToastRegion({ toasts, onDismiss }) {
   if (!toasts?.length) return null
-  return (
+  // Portalled to <body>: project sections stay mounted while hidden, and a
+  // safety alert raised by the (hidden) Live monitoring panel must still be
+  // seen from whichever section the user is on.
+  return createPortal(
     <div className="ds-toast-region" role="status" aria-live="polite">
       {toasts.map((t) => (
         <Toast key={t.id} {...t} onDismiss={() => onDismiss(t.id)} />
       ))}
-    </div>
+    </div>,
+    document.body
   )
 }
 

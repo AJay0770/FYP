@@ -18,7 +18,7 @@ const STATUS_TEXT = {
  * frames the service is already reading, so a laptop-webcam camera must hold
  * the webcam (Live monitoring > "Use webcam here").
  */
-export default function AttendanceScan({ projectId, onDone }) {
+export default function AttendanceScan({ projectId, onDone, onOpenMonitoring }) {
   const [cameras, setCameras] = useState(null)
   const [cameraId, setCameraId] = useState('')
   const [scanning, setScanning] = useState(false)
@@ -61,10 +61,17 @@ export default function AttendanceScan({ projectId, onDone }) {
     }
   }
 
+  // Live monitoring is its own section now: link straight to it wherever the
+  // text tells the user to go there.
+  const monitoringLink = onOpenMonitoring && (
+    <Button size="sm" variant="secondary" icon="cctv" onClick={onOpenMonitoring}>Open Live monitoring</Button>
+  )
+
   if (cameras && cameras.length === 0) {
     return (
       <div className="attendance-scan">
         <p className="ds-muted" style={{ margin: 0 }}>Add a camera in Live monitoring to detect attendance from its feed.</p>
+        {monitoringLink && <div style={{ marginTop: 'var(--space-3)' }}>{monitoringLink}</div>}
       </div>
     )
   }
@@ -98,12 +105,15 @@ export default function AttendanceScan({ projectId, onDone }) {
       </div>
 
       {webcamElsewhere && (
-        <p className="attendance-scan__warn">
-          <Icon name="triangle-alert" size={16} />
-          {device.status.state === 'free'
-            ? `The ${deviceLabel(camera?.rtspUrl)} is not on this camera yet. In Live monitoring, press "Use ${deviceNoun(camera?.rtspUrl)} here" on it first.`
-            : `The ${deviceLabel(camera?.rtspUrl)} is on ${holderLabel(device.status)}. Move it to this camera in Live monitoring first.`}
-        </p>
+        <div className="attendance-scan__warn-row">
+          <p className="attendance-scan__warn">
+            <Icon name="triangle-alert" size={16} />
+            {device.status.state === 'free'
+              ? `The ${deviceLabel(camera?.rtspUrl)} is not on this camera yet. In Live monitoring, press "Use ${deviceNoun(camera?.rtspUrl)} here" on it first.`
+              : `The ${deviceLabel(camera?.rtspUrl)} is on ${holderLabel(device.status)}. Move it to this camera in Live monitoring first.`}
+          </p>
+          {monitoringLink}
+        </div>
       )}
 
       {scanning && (
