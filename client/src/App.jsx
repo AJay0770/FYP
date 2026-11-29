@@ -10,6 +10,8 @@ import NewProjectPage from './pages/NewProjectPage'
 import BillingPage from './pages/BillingPage'
 import UsersPage from './pages/UsersPage'
 import ComponentGallery from './pages/ComponentGallery'
+import MediaBanner from './components/MediaBanner'
+import { HERO_POSTER, HERO_VIDEO } from './utils/projectMedia'
 import './App.css'
 
 function AppContent() {
@@ -51,7 +53,7 @@ function AppContent() {
       <a className="ds-skip-link" href="#main">Skip to main content</a>
 
       {/* ▼ EDIT: top bar content (logo, API status, nav buttons, log out). Styles: App.css ".app-header" */}
-      <header className="app-header">
+      <header className="app-header ds-on-dark">
         <div className="app-header__inner">
           <Row>
             <span className="app-header__brand">BuildSite&nbsp;360</span>
@@ -120,12 +122,13 @@ function AppContent() {
           </>
         ) : (
           <div className="app-auth">
-            <div className="app-auth__intro">
+            <MediaBanner videoSrc={HERO_VIDEO} poster={HERO_POSTER} className="app-auth__intro">
+              <div className="ds-eyebrow">Construction site intelligence</div>
               <h1>BuildSite 360</h1>
-              <p className="ds-muted">
+              <p>
                 Site monitoring with real-time safety detection, material tracking, and attendance.
               </p>
-            </div>
+            </MediaBanner>
             <div className="app-auth__forms">
               <LoginPage />
               <RegisterPage />

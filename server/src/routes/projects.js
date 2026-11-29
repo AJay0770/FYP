@@ -23,6 +23,29 @@ const PROJECT_DETAIL_INCLUDE = {
   client: { select: { id: true, name: true, email: true, role: true } },
 };
 
+// Just enough to pick a cover photo and show headline counts on the project
+// card/banner, without the client fetching each project's media separately.
+// The media library is preferred (curated uploads); site-update photos are the
+// fallback, since most projects only ever get those.
+const IMAGE_URL_PATTERN = /\.(jpe?g|png|gif|webp)(\?|$)/i;
+const PROJECT_COVER_INCLUDE = {
+  mediaAssets: { where: { type: 'IMAGE' }, orderBy: { createdAt: 'desc' }, take: 1, select: { url: true } },
+  updates: {
+    where: { mediaType: 'IMAGE', NOT: { mediaUrls: { isEmpty: true } } },
+    orderBy: { createdAt: 'desc' },
+    take: 1,
+    select: { mediaUrls: true },
+  },
+  _count: { select: { cameras: true, workers: true } },
+};
+
+// Swaps the raw cover relations for a single coverImageUrl (or null).
+function withCover({ mediaAssets, updates, ...project }) {
+  const fromLibrary = mediaAssets?.[0]?.url;
+  const fromUpdate = updates?.[0]?.mediaUrls.find((u) => IMAGE_URL_PATTERN.test(u));
+  return { ...project, coverImageUrl: fromLibrary || fromUpdate || null };
+}
+
 // Validates a { name, email, password } account typed into the create form.
 // Returns { error } or { account } with a lowercased email.
 function parseNewAccount(raw, label) {
@@ -279,11 +302,12 @@ router.get('/', authenticateToken, async (req, res) => {
       orderBy: { createdAt: 'desc' },
       include: {
         engineers: true,
-        client: { select: { id: true, name: true, email: true, role: true } }
+        client: { select: { id: true, name: true, email: true, role: true } },
+        ...PROJECT_COVER_INCLUDE,
       }
     });
 
-    res.json(projects);
+    res.json(projects.map(withCover));
   } catch (err) {
     console.error('Get projects error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -296,7 +320,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
     const project = await prisma.project.findUnique({
       where: { id: req.params.id },
       // Names for the project header; public fields only.
-      include: PROJECT_DETAIL_INCLUDE,
+      include: { ...PROJECT_DETAIL_INCLUDE, ...PROJECT_COVER_INCLUDE },
     });
 
     if (!project) {
@@ -317,7 +341,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
       }
     }
 
-    res.json(project);
+    res.json(withCover(project));
   } catch (err) {
     console.error('Get project error:', err);
     res.status(500).json({ error: 'Internal server error' });

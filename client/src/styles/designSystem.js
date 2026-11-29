@@ -8,28 +8,30 @@
  * a build step.
  *
  * Contrast (WCAG AA): ratios are noted where a colour is used for text or
- * meaningful graphics. The neon accent is 1.6:1 on white, so on light
- * surfaces it is only ever a fill - with near-black text on it, or with a
- * darker outline when it is a chart mark (non-text contrast needs 3:1).
+ * meaningful graphics. The gold accent is 2.3:1 on white, so on light
+ * surfaces it is only ever a fill behind charcoal text; chart marks use the
+ * deeper chartGold (3.4:1 - non-text contrast needs 3:1).
  */
 
 export const colors = {
-  bg: '#F5F6F4',
+  bg: '#F7F5F0',
   surface: '#FFFFFF',
-  surfaceMuted: '#F9FAF9',
-  surfaceDark: '#0B0D0C',
-  surfaceDark2: '#151917',
-  text: '#111412',
-  textMuted: '#5F6B66', // 5.6:1 on white
-  textOnDark: '#F4F7F5',
-  textMutedOnDark: '#9AA6A1', // 7.8:1 on surfaceDark
-  border: '#E6E9E7',
-  borderStrong: '#CDD3D0',
-  borderDark: '#232826',
+  surfaceMuted: '#FAF8F4',
+  surfaceDark: '#16171B',
+  surfaceDark2: '#1F2025',
+  text: '#16171B',
+  textMuted: '#64626B', // 6.0:1 on white
+  textOnDark: '#F5F1E8',
+  textMutedOnDark: '#A9A499', // 7.2:1 on surfaceDark
+  border: '#E8E4DC',
+  borderStrong: '#D3CDC1',
+  borderDark: '#2E2F35',
 
-  accent: '#2EE6A6', // fill only on light; 12.1:1 as text on surfaceDark
-  accentStrong: '#0B7A55', // accent text on light, 5.3:1 on white
-  accentSoft: 'rgba(46, 230, 166, 0.12)',
+  accent: '#C9A54C', // fill only on light; 7.7:1 as text on surfaceDark
+  accentStrong: '#8A6B1F', // accent text on light, 5.0:1 on white
+  accentSoft: 'rgba(201, 165, 76, 0.12)',
+  chartGold: '#A8862F', // gold chart marks on white, 3.4:1
+  slate: '#3A3A40',
 
   success: '#16A34A',
   successText: '#15803D',
@@ -46,9 +48,9 @@ export const colors = {
 
   // Legacy keys still read by older code.
   white: '#FFFFFF',
-  neutral500: '#5F6B66',
-  neutral700: '#333B37',
-  neutral900: '#111412',
+  neutral500: '#64626B',
+  neutral700: '#3A3A40',
+  neutral900: '#16171B',
 }
 
 export const typography = {
@@ -77,30 +79,31 @@ export const spacing = { 1: '4px', 2: '8px', 3: '12px', 4: '16px', 6: '24px', 8:
 export const radius = { input: '8px', button: '12px', card: '16px', hero: '24px', full: '999px' }
 
 export const shadows = {
-  sm: '0 1px 2px rgba(16, 24, 20, 0.04)',
-  md: '0 4px 16px rgba(16, 24, 20, 0.06)',
-  lg: '0 12px 32px rgba(16, 24, 20, 0.10)',
+  sm: '0 1px 2px rgba(22, 23, 27, 0.05)',
+  md: '0 6px 20px rgba(22, 23, 27, 0.07)',
+  lg: '0 18px 40px rgba(22, 23, 27, 0.14)',
 }
 
 export const motion = { ease: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fast: 150, base: 200, slow: 250 }
 
 export const breakpoints = { mobile: '375px', tablet: '768px', laptop: '1024px', desktop: '1280px', wide: '1440px' }
 
-// Chart palette, categorical order. The accent leads; the others stay
-// distinguishable for common colour-vision deficiencies (no red/green-only pair).
+// Chart palette, categorical order. Gold leads and pairs with charcoal slate
+// (received vs consumed) - a light/dark pair that survives colour-vision
+// deficiencies and greyscale printing. Amber (warning) is left out of the
+// first slots because it is too close to gold to tell apart.
 // ▼ EDIT: chart colours (bars/lines in Analytics). Keep in sync with tokens.css
-export const chartColors = [colors.accent, colors.info, colors.warning, colors.textMuted, colors.danger]
+export const chartColors = [colors.chartGold, colors.slate, colors.info, colors.textMuted, colors.danger]
 
 export const chartTheme = {
   grid: colors.border,
   axis: colors.textMuted,
   text: colors.textMuted,
-  // Outline for light chart marks (the accent is 1.6:1 on white alone).
   markStroke: colors.accentStrong,
   tooltipBg: colors.surface,
   tooltipText: colors.text,
   tooltipBorder: colors.border,
-  cursor: 'rgba(46, 230, 166, 0.08)',
+  cursor: 'rgba(201, 165, 76, 0.08)',
 }
 
 export default { colors, typography, spacing, radius, shadows, motion, breakpoints, chartColors, chartTheme }

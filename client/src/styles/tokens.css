@@ -2,42 +2,48 @@
  * Design tokens - CSS mirror of src/styles/designSystem.js.
  * Keep the two in sync: same values, two consumers (CSS and JS/Recharts).
  *
- * Direction: light for work, dark for emphasis. Data-dense screens use the
- * light surfaces; the sidebar, hero/welcome banners, the auth brand panel and
- * highlight blocks use the dark surfaces with the neon accent.
+ * Direction: "charcoal & gold". Light, warm ivory surfaces for data-dense
+ * work; charcoal for emphasis (top bar, hero banners, project covers, toasts)
+ * with a brushed-gold accent.
  *
- * Contrast (WCAG AA, checked): the neon accent is never text on white - it is
- * a fill with near-black text (11.5:1) or text on dark surfaces (12.1:1).
- * Accent *text* on light surfaces uses --accent-strong (5.3:1; darker than the
- * brief's #0E9F6E, which is only 3.4:1). Status colours are fills/dots; badge
- * text uses the matching *-text shade.
+ * Contrast (WCAG AA, checked): gold is a fill with charcoal text (7.7:1) or
+ * text on charcoal (7.7:1), never text on white. Accent *text* on light
+ * surfaces uses --accent-strong (5.0:1 on white, 4.6:1 on the soft gold).
+ * Status colours are fills/dots; badge text uses the matching *-text shade.
  */
 
 :root {
   /* ▼ EDIT: page background, card colour, text colours and borders for the WHOLE site */
   /* ---- Surfaces & text ---- */
-  --bg: #F5F6F4;
+  --bg: #F7F5F0;
   --surface: #FFFFFF;
-  --surface-muted: #F9FAF9;
-  --surface-dark: #0B0D0C;
-  --surface-dark-2: #151917;
-  --surface-dark-3: #1D2220;
-  --text: #111412;
-  --text-muted: #5F6B66;        /* 5.6:1 on white */
-  --text-on-dark: #F4F7F5;
-  --text-muted-on-dark: #9AA6A1; /* 7.8:1 on --surface-dark */
-  --border: #E6E9E7;
-  --border-strong: #CDD3D0;
-  --border-dark: #232826;
+  --surface-muted: #FAF8F4;
+  --surface-sunken: #F0EDE6;     /* neutral pills, tracks, hover wells */
+  --surface-dark: #16171B;
+  --surface-dark-2: #1F2025;
+  --surface-dark-3: #2A2B31;
+  --text: #16171B;
+  --text-strong-muted: #3A3A40;  /* text on --surface-sunken */
+  --text-muted: #64626B;         /* 6.0:1 on white, 5.5:1 on --bg */
+  --text-placeholder: #8E8A80;
+  --text-on-dark: #F5F1E8;
+  --text-muted-on-dark: #A9A499; /* 7.2:1 on --surface-dark */
+  --border: #E8E4DC;
+  --border-strong: #D3CDC1;
+  --border-hover: #B5AFA3;
+  --border-dark: #2E2F35;
 
-  /* ▼ EDIT: the green brand colour (primary buttons, active tabs, highlights) */
+  /* ▼ EDIT: the gold brand colour (primary buttons, active tabs, highlights) */
   /* ---- Accent ---- */
-  --accent: #2EE6A6;
-  --accent-hover: #22D597;
-  --accent-strong: #0B7A55;     /* accent text/links on light, 5.3:1 */
-  --accent-soft: rgba(46, 230, 166, 0.12);
-  --accent-soft-solid: #E9FBF4;
-  --accent-glow: rgba(46, 230, 166, 0.35);
+  --accent: #C9A54C;
+  --accent-hover: #B8933A;
+  --accent-light: #E2C77E;       /* gold text/highlights on charcoal, 10.8:1 */
+  --accent-strong: #8A6B1F;      /* accent text/links on light, 5.0:1 */
+  --accent-soft: rgba(201, 165, 76, 0.12);
+  --accent-soft-dark: rgba(201, 165, 76, 0.16); /* icon wells on charcoal */
+  --accent-soft-solid: #FAF5E6;
+  --accent-glow: rgba(201, 165, 76, 0.35);
+  --gradient-gold: linear-gradient(135deg, #E2C77E 0%, #C9A54C 45%, #9C7A2C 100%);
 
   /* ▼ EDIT: success / warning / danger / info colours (badges, alerts) */
   /* ---- Status: base = fills & dots, *-text = text on the soft background ---- */
@@ -56,10 +62,10 @@
 
   /* ▼ EDIT: card and popup shadows */
   /* ---- Shadow ---- */
-  --shadow-sm: 0 1px 2px rgba(16, 24, 20, 0.04);
-  --shadow-md: 0 4px 16px rgba(16, 24, 20, 0.06);
-  --shadow-lg: 0 12px 32px rgba(16, 24, 20, 0.10);
-  --shadow-accent: 0 8px 24px rgba(46, 230, 166, 0.28);
+  --shadow-sm: 0 1px 2px rgba(22, 23, 27, 0.05);
+  --shadow-md: 0 6px 20px rgba(22, 23, 27, 0.07);
+  --shadow-lg: 0 18px 40px rgba(22, 23, 27, 0.14);
+  --shadow-accent: 0 8px 24px rgba(201, 165, 76, 0.32);
 
   /* ▼ EDIT: the spacing scale used for padding and gaps everywhere */
   /* ---- Spacing (4px scale) ---- */
@@ -69,6 +75,8 @@
   /* ▼ EDIT: font family and font sizes (titles, body text, labels) */
   /* ---- Typography (Inter) ---- */
   --font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  /* Headlines only (hero, page titles, project names) - body text stays Inter for legibility. */
+  --font-display: 'Playfair Display', Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --text-hero: clamp(2rem, 1.4rem + 2.4vw, 2.5rem);   /* 32-40 */
   --text-title: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem); /* 20-24 */
@@ -83,7 +91,7 @@
   --dur: 200ms;
   --dur-slow: 250ms;
 
-  --focus-ring: 0 0 0 3px rgba(46, 230, 166, 0.45);
+  --focus-ring: 0 0 0 3px rgba(201, 165, 76, 0.5);
   --sidebar-width: 256px;
   --sidebar-collapsed: 76px;
   --header-height: 68px;
@@ -94,22 +102,22 @@
    * look without a rename sweep. New code uses the names above.
    */
   --color-primary-50: var(--accent-soft-solid);
-  --color-primary-100: #D2F7EA;
-  --color-primary-300: #7FEFC7;
+  --color-primary-100: #F3E8C8;
+  --color-primary-300: #E2C77E;
   --color-primary-500: var(--accent);
   --color-primary-600: var(--accent-strong);
-  --color-primary-700: #09633F;
+  --color-primary-700: #6E5417;
   --color-secondary-500: var(--text-muted);
-  --color-secondary-600: #333B37;
+  --color-secondary-600: var(--text-strong-muted);
   --color-accent-400: var(--accent);
   --color-accent-500: var(--accent-strong);
   --color-white: var(--surface);
   --color-neutral-50: var(--bg);
-  --color-neutral-100: #EEF0EE;
+  --color-neutral-100: var(--surface-sunken);
   --color-neutral-200: var(--border);
   --color-neutral-300: var(--border-strong);
   --color-neutral-500: var(--text-muted);
-  --color-neutral-700: #333B37;
+  --color-neutral-700: var(--text-strong-muted);
   --color-neutral-900: var(--text);
   --color-success: var(--success-text);
   --color-success-bg: var(--success-soft);
@@ -168,7 +176,7 @@ h1, h2, h3, h4 {
   letter-spacing: -0.02em;
 }
 
-h1 { font-size: var(--text-hero); font-weight: 700; }
+h1 { font-size: var(--text-hero); font-weight: 700; font-family: var(--font-display); letter-spacing: -0.01em; }
 h2 { font-size: var(--text-title); font-weight: 600; }
 h3 { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; }
 h4 { font-size: 1rem; font-weight: 600; letter-spacing: 0; }
@@ -186,7 +194,7 @@ a:hover { color: var(--color-primary-700); }
 code {
   font-family: var(--font-mono);
   font-size: 0.875em;
-  background: rgba(17, 20, 18, 0.06);
+  background: rgba(22, 23, 27, 0.06);
   padding: 1px 6px;
   border-radius: 6px;
 }

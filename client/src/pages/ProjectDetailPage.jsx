@@ -1,7 +1,9 @@
 import { useEffect, useState, useContext } from 'react'
 import api from '../api/axios'
 import { AuthContext } from '../context/AuthContext'
-import { Button, Card, Row } from '../components/ui'
+import { Button, Card, Icon, Tabs } from '../components/ui'
+import MediaBanner from '../components/MediaBanner'
+import { projectCover } from '../utils/projectMedia'
 import ChatPanel from '../components/ChatPanel'
 import SafetyAlertsPanel from '../components/SafetyAlertsPanel'
 import SiteUpdatesPanel from '../components/SiteUpdatesPanel'
@@ -59,22 +61,32 @@ export default function ProjectDetailPage({ projectId, onBack, onDeleted }) {
 
   if (!project) return null
 
+  const cover = projectCover(project)
+
   return (
     <div>
-      <Button variant="ghost" size="sm" onClick={onBack}>&larr; All projects</Button>
+      {/* ▼ EDIT: project banner (photo, name, address, client, dates). Styles: App.css "Project detail" */}
+      <MediaBanner
+        imageSrc={cover.url}
+        className="project-hero ds-on-dark"
+        badge={cover.isStock ? 'Sample image' : null}
+      >
+        <Button variant="ghost" size="sm" icon="arrow-left" onClick={onBack}>All projects</Button>
+        <h1 className="project-hero__title">{project.name}</h1>
+        <div className="project-hero__meta">
+          <span><Icon name="map-pin" size={15} />{project.address}</span>
+          <span><Icon name="building-2" size={15} />{project.client?.name || project.client?.email || '—'}</span>
+          <span>
+            <Icon name="calendar" size={15} />
+            {new Date(project.startDate).toLocaleDateString()} –{' '}
+            {new Date(project.expectedCompletionDate).toLocaleDateString()}
+          </span>
+        </div>
+      </MediaBanner>
 
-      {/* ▼ EDIT: project title area (name, address, client, dates, engineers, status). Styles: App.css "Project detail" */}
+      {/* ▼ EDIT: strip under the banner (engineers, status, edit/delete). Styles: App.css "Project detail" */}
       <div className="project-header">
         <div>
-          <h1 style={{ marginBottom: 'var(--space-xs)' }}>{project.name}</h1>
-          <div className="project-header__meta">
-            <span>{project.address}</span>
-            <span>Client: {project.client?.email || '—'}</span>
-            <span>
-              {new Date(project.startDate).toLocaleDateString()} –{' '}
-              {new Date(project.expectedCompletionDate).toLocaleDateString()}
-            </span>
-          </div>
           <ProjectEngineers
             project={project}
             onAssigned={(row) => setProject((p) => ({ ...p, engineers: [...(p.engineers || []), row] }))}
@@ -91,24 +103,17 @@ export default function ProjectDetailPage({ projectId, onBack, onDeleted }) {
         </div>
       </div>
 
-      <Row style={{ marginBottom: 'var(--space-lg)' }}>
-        <Button
-          size="sm"
-          variant={tab === 'overview' ? 'primary' : 'secondary'}
-          onClick={() => setTab('overview')}
-          aria-pressed={tab === 'overview'}
-        >
-          Overview
-        </Button>
-        <Button
-          size="sm"
-          variant={tab === 'media' ? 'primary' : 'secondary'}
-          onClick={() => setTab('media')}
-          aria-pressed={tab === 'media'}
-        >
-          Media
-        </Button>
-      </Row>
+      <div className="project-tabs">
+        <Tabs
+          label="Project sections"
+          tabs={[
+            { id: 'overview', label: 'Overview', icon: 'layout-dashboard' },
+            { id: 'media', label: 'Media', icon: 'image' },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      </div>
 
       {/* ▼ EDIT: ORDER of the panels on a project page - move these lines to reorder, delete one to hide it */}
       {tab === 'overview' && (
