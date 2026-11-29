@@ -1,8 +1,12 @@
 /* App shell layout. Component styles live in components/ui/ui.css. */
 
+/* ▼ EDIT: top bar: background, height, border */
 .app-header {
-  background: var(--color-white);
-  border-bottom: 1px solid var(--color-neutral-200);
+  background: rgba(22, 23, 27, 0.94);
+  backdrop-filter: saturate(140%) blur(10px);
+  -webkit-backdrop-filter: saturate(140%) blur(10px);
+  border-bottom: 1px solid var(--border-dark);
+  color: var(--text-on-dark);
   position: sticky;
   top: 0;
   z-index: 20;
@@ -19,26 +23,35 @@
   flex-wrap: wrap;
 }
 
+/* ▼ EDIT: "BuildSite 360" logo text: size, colour, weight */
 .app-header__brand {
-  font-size: var(--font-size-h3);
+  font-family: var(--font-display);
+  font-size: 1.3rem;
   font-weight: 700;
-  color: var(--color-primary-700);
+  letter-spacing: 0.01em;
+  background: var(--gradient-gold);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: var(--accent-light); /* fallback where background-clip:text is unsupported */
+  -webkit-text-fill-color: transparent;
 }
 
 .app-header__user {
   font-size: var(--font-size-body-sm);
-  color: var(--color-neutral-700);
+  color: var(--text-muted-on-dark);
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
 }
 
+/* ▼ EDIT: page content area: max width and outer padding of every page */
 .app-main {
   max-width: 1280px;
   margin: 0 auto;
   padding: var(--space-lg);
 }
 
+/* ▼ EDIT: login/register screen layout */
 /* ---- Auth screen ---- */
 .app-auth {
   display: grid;
@@ -48,17 +61,139 @@
   padding-top: var(--space-xl);
 }
 
-.app-auth__intro h1 { font-size: 2.5rem; }
+.app-auth__intro { margin-bottom: 0; min-height: 420px; display: flex; align-items: flex-end; }
+.app-auth__intro .ds-eyebrow { color: var(--accent-light); }
+.app-auth__intro h1 { font-size: clamp(2.5rem, 1.8rem + 2.5vw, 3.5rem); color: var(--text-on-dark); }
+.app-auth__intro p { color: var(--text-muted-on-dark); font-size: 1.0625rem; max-width: 40ch; }
 .app-auth__forms { display: flex; flex-direction: column; gap: var(--space-lg); }
 
+/* ---- Media banner (components/MediaBanner.jsx) ---- */
+/* ▼ EDIT: photo/video banners: height, corner radius, how dark the overlay is (.media-banner__scrim) */
+.media-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-hero);
+  background: var(--surface-dark);
+  color: var(--text-on-dark);
+  box-shadow: var(--shadow-lg);
+  margin-bottom: var(--space-6);
+}
+.media-banner__media,
+.media-banner__scrim { position: absolute; inset: 0; z-index: -1; }
+.media-banner__media img,
+.media-banner__media video { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Left-weighted so text over any photo stays readable (white text sits on
+   ~85% charcoal), while the right side lets the image show through. */
+.media-banner__scrim {
+  background:
+    linear-gradient(90deg, rgba(22, 23, 27, 0.92) 0%, rgba(22, 23, 27, 0.72) 45%, rgba(22, 23, 27, 0.25) 100%),
+    linear-gradient(0deg, rgba(22, 23, 27, 0.6) 0%, transparent 40%);
+}
+.media-banner__content { position: relative; padding: var(--space-12) var(--space-12) var(--space-8); max-width: 760px; }
+.media-banner__toggle,
+.media-banner__badge {
+  position: absolute;
+  right: var(--space-4);
+  border: 1px solid rgba(245, 241, 232, 0.25);
+  background: rgba(22, 23, 27, 0.55);
+  color: var(--text-on-dark);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.media-banner__toggle { bottom: var(--space-4); display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; }
+.media-banner__toggle:hover { border-color: var(--accent); color: var(--accent-light); }
+.media-banner__badge { top: var(--space-4); padding: 4px 10px; border-radius: var(--radius-full); font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+
+/* ▼ EDIT: Projects page: banner headline, stats, filter bar and the project cards */
+/* ---- Projects page ---- */
+.projects-hero .ds-eyebrow { color: var(--accent-light); }
+.projects-hero__title { font-size: clamp(2.25rem, 1.5rem + 3vw, 3.5rem); line-height: 1.05; margin: 0 0 var(--space-3); color: var(--text-on-dark); }
+.projects-hero__subtitle { color: var(--text-muted-on-dark); font-size: 1.0625rem; max-width: 52ch; margin: 0; }
+.projects-hero__stats { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-8); margin-top: var(--space-8); }
+.projects-hero__stat { display: flex; flex-direction: column; padding-left: var(--space-4); border-left: 2px solid var(--accent); }
+.projects-hero__stat-value { font-family: var(--font-display); font-size: 2rem; font-weight: 700; line-height: 1.1; color: var(--text-on-dark); }
+.projects-hero__stat-label { font-size: var(--text-label); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted-on-dark); }
+.projects-hero__actions { margin-top: var(--space-8); }
+
+.projects-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-8) 0 var(--space-4); }
+.projects-toolbar__title { margin: 0; font-family: var(--font-display); font-size: 1.75rem; }
+
+.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--space-6); }
+
+.project-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.project-card:hover,
+.project-card:focus-within { transform: translateY(-4px); box-shadow: var(--shadow-lg); border-color: var(--accent); }
+.project-card__cover { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: var(--surface-dark); }
+.project-card__cover img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 600ms var(--ease); }
+.project-card:hover .project-card__cover img { transform: scale(1.05); }
+.project-card__cover::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(22, 23, 27, 0.45) 0%, transparent 45%); pointer-events: none; }
+.project-card__status { position: absolute; top: var(--space-3); left: var(--space-3); z-index: 1; }
+.project-card__status .ds-badge { box-shadow: var(--shadow-md); }
+.project-card__stock { position: absolute; right: var(--space-3); bottom: var(--space-3); z-index: 1; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: rgba(245, 241, 232, 0.85); }
+
+.project-card__body { display: flex; flex-direction: column; gap: 6px; padding: var(--space-4) var(--space-6) var(--space-6); flex: 1; }
+.project-card__title { margin: 0 0 var(--space-1); font-family: var(--font-display); font-size: 1.375rem; line-height: 1.2; }
+.project-card__title button { all: unset; cursor: pointer; }
+/* Stretch the title's button over the card so the whole card is the target. */
+.project-card__title button::after { content: ''; position: absolute; inset: 0; z-index: 2; }
+.project-card__title button:focus-visible { box-shadow: none; }
+.project-card:has(.project-card__title button:focus-visible) { box-shadow: var(--focus-ring), var(--shadow-lg); }
+.project-card__meta { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-muted); font-size: var(--text-secondary); min-width: 0; }
+.project-card__meta .ds-icon { color: var(--accent-strong); }
+
+.project-card__schedule { margin-top: var(--space-3); }
+.project-card__schedule-row { display: flex; justify-content: space-between; font-size: 0.8125rem; color: var(--text-muted); margin-bottom: 6px; }
+.project-card__schedule-row .ds-num { font-weight: 600; color: var(--text); }
+.project-card__track { display: block; height: 6px; border-radius: var(--radius-full); background: var(--surface-sunken); overflow: hidden; }
+.project-card__track > span { display: block; height: 100%; border-radius: inherit; background: var(--gradient-gold); }
+
+.project-card__footer { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-top: auto; padding-top: var(--space-4); border-top: 1px solid var(--border); font-size: 0.8125rem; color: var(--text-muted); }
+.project-card__footer span { display: inline-flex; align-items: center; gap: 6px; }
+
+.project-card--skeleton .project-card__cover { display: block; }
+
+/* ▼ EDIT: project page banner and the strip under it (engineers, status, edit/delete) */
 /* ---- Project detail ---- */
+.project-hero__title { font-size: clamp(2rem, 1.4rem + 2.4vw, 3rem); line-height: 1.1; margin: var(--space-4) 0 var(--space-3); color: var(--text-on-dark); }
+.project-hero .media-banner__content { padding: var(--space-6) var(--space-12) var(--space-8); }
+.project-hero .ds-btn--ghost { margin-left: calc(var(--space-3) * -1); }
+.project-hero__meta { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); color: var(--text-muted-on-dark); font-size: var(--text-secondary); }
+.project-hero__meta span { display: inline-flex; align-items: center; gap: 6px; }
+.project-hero__meta .ds-icon { color: var(--accent); }
+
+.project-tabs { margin-bottom: var(--space-6); }
+
 .project-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
   flex-wrap: wrap;
   margin-bottom: var(--space-lg);
+  padding: var(--space-3) var(--space-6);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm);
+}
+.project-header .project-engineers { margin-top: 0; }
+
+.project-header__controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-sm);
 }
 
 .project-header__meta {
@@ -69,6 +204,7 @@
   font-size: var(--font-size-body-sm);
 }
 
+/* ▼ EDIT: camera tiles in Live monitoring: columns, gaps, video box size/radius */
 /* ---- Camera grid ---- */
 .camera-grid {
   display: grid;
@@ -101,6 +237,7 @@
   padding: var(--space-md);
 }
 
+/* ▼ EDIT: Live safety monitoring panel: video box, count tiles */
 /* ---- AI safety monitoring (LiveMonitoring.jsx) ---- */
 .safety-toolbar {
   align-items: flex-end;
@@ -177,6 +314,7 @@
   font-size: var(--font-size-body, 1rem);
 }
 
+/* ▼ EDIT: chat panel: message area height, bubble colours and padding */
 /* ---- Chat ---- */
 .chat-log {
   max-height: 340px;
@@ -243,6 +381,7 @@
 .stat__label { font-size: var(--font-size-caption); color: var(--color-neutral-500); margin-top: 2px; }
 .stat__value--alert { color: var(--color-danger); }
 
+/* ▼ EDIT: Billing plan cards */
 /* ---- Plans ---- */
 .plan-grid {
   display: grid;
@@ -258,6 +397,7 @@
 
 .plan-card__period { font-size: var(--font-size-caption); color: var(--color-neutral-500); }
 
+/* ▼ EDIT: Analytics chart grid (how many charts per row) */
 /* ---- Charts ---- */
 /*
  * Charts need width to stay legible. Below 1024px they stack to one column
@@ -277,7 +417,126 @@
 
 @media (max-width: 768px) {
   .app-header__inner { padding: var(--space-sm) var(--space-md); }
+  .media-banner { border-radius: 20px; }
+  .media-banner__content,
+  .project-hero .media-banner__content { padding: var(--space-8) var(--space-6) var(--space-6); }
+  .media-banner__scrim { background: linear-gradient(0deg, rgba(22, 23, 27, 0.92) 0%, rgba(22, 23, 27, 0.7) 100%); }
+  .projects-hero__stats { gap: var(--space-4) var(--space-6); }
+  .project-grid { grid-template-columns: minmax(0, 1fr); }
+  .project-header { padding: var(--space-3) var(--space-4); }
   .camera-grid { grid-template-columns: minmax(0, 1fr); }
   .chat-message { max-width: 90%; }
   .app-auth__intro h1 { font-size: 1.75rem; }
 }
+
+/* Site update composer sits above the feed table. */
+.site-update-form {
+  display: grid;
+  gap: 0 var(--space-4);
+  margin-bottom: var(--space-6);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--border);
+}
+.site-update-form .ds-btn { justify-self: start; }
+
+/* Add-camera form in the Live monitoring card. */
+.add-camera {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 var(--space-3);
+  align-items: start;
+  margin-bottom: var(--space-6);
+  padding: var(--space-4) var(--space-4) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-muted);
+  animation: ds-fade-up var(--dur-slow) var(--ease);
+}
+.add-camera__actions { grid-column: 1 / -1; display: flex; gap: var(--space-2); padding-bottom: var(--space-4); }
+@media (max-width: 768px) { .add-camera { grid-template-columns: minmax(0, 1fr); } }
+
+/* Project status: a badge-styled select for admins and the project's engineers. */
+.status-control { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.status-control__pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: 36px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  cursor: pointer;
+  transition: box-shadow var(--dur) var(--ease);
+}
+.status-control__pill:focus-within { box-shadow: var(--focus-ring); }
+.status-control__pill select {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 18px 0 0;
+  margin-right: -18px;
+  cursor: pointer;
+}
+.status-control__pill select:focus { outline: none; }
+.status-control__pill .ds-icon { pointer-events: none; }
+.status-control__dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.status-control__pill--success { background: var(--success-soft); color: var(--success-text); }
+.status-control__pill--info { background: var(--info-soft); color: var(--info-text); }
+.status-control__pill--warning { background: var(--warning-soft); color: var(--warning-text); }
+.status-control__pill--neutral { background: var(--surface-sunken); color: var(--text-strong-muted); }
+.status-control__hint { font-size: var(--text-label); color: var(--text-muted); }
+
+/* Users page (admin). */
+.users { max-width: 1100px; margin: 0 auto; }
+.users__role { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--space-4); }
+.users__person { display: inline-flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.users__person > span { display: flex; flex-direction: column; min-width: 0; }
+.users__created { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border-radius: 12px; background: var(--success-soft); color: var(--success-text); font-size: var(--text-secondary); }
+
+/* Engineers on the project header. */
+.project-engineers { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-3); font-size: var(--text-secondary); }
+.project-engineers__label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-weight: 600; }
+.project-engineers__avatars { display: inline-flex; }
+.project-engineers__avatars .ds-tooltip + .ds-tooltip { margin-left: -8px; }
+.project-engineers__avatars .ds-avatar { box-shadow: 0 0 0 2px var(--bg); }
+.project-engineers__assign {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-full);
+  color: var(--accent-strong);
+  font-weight: 600;
+  cursor: pointer;
+}
+.project-engineers__assign:focus-within { box-shadow: var(--focus-ring); }
+.project-engineers__assign select { border: none; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.project-engineers__assign select:focus { outline: none; }
+.users__role .ds-segmented { align-self: flex-start; }
+
+/* ▼ EDIT: "Detect & mark attendance" box (Attendance section) - padding, colours, spacing */
+.attendance-scan {
+  margin-top: var(--space-6);
+  padding: var(--space-6);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+.attendance-scan__head { display: flex; gap: var(--space-3); align-items: flex-start; margin-bottom: var(--space-4); }
+.attendance-scan__icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: var(--surface-dark); color: var(--accent); flex-shrink: 0; }
+.attendance-scan__title { margin: 0 0 2px; font-size: 1.0625rem; }
+.attendance-scan__text { margin: 0; color: var(--text-muted); font-size: var(--text-secondary); max-width: 60ch; }
+.attendance-scan__controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.attendance-scan__controls .ds-field { margin-bottom: 0; min-width: 220px; }
+.attendance-scan__warn { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) 0 0; color: var(--warning-text); font-size: var(--text-secondary); }
+.attendance-scan__progress { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-4); font-size: var(--text-secondary); font-weight: 600; }
+.attendance-scan__result { margin-top: var(--space-4); padding: var(--space-4); border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
+.attendance-scan__result p { margin: 0; }
+.attendance-scan__result ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.attendance-scan__result li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }

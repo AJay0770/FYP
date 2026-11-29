@@ -1,9 +1,10 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { BarChart, Bar, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import api from '../api/axios'
-import { connectSocket } from '../api/socket'
+import { joinProjectRoom } from '../api/socket'
 import { AuthContext } from '../context/AuthContext'
 import { Badge, Button, Card, Select, Table, ToastRegion, useToasts, statusVariant } from '../components/ui'
+import useCameraDevice, { deviceLabel, deviceNoun, holderLabel } from '../components/useCameraDevice'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api'
 
@@ -11,11 +12,14 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api
 // legend here and the boxes burned into the stream cannot drift apart. The
 // trained model (ai-service/TRAINING.md) has 3 classes, not the originally
 // planned 4 - `head` is a bare head with no helmet, i.e. it IS the NO_HELMET
-// violation signal, not a separate "no PPE" concept. There is no negative
-// class for vests yet (would need person-detection + containment logic).
+// violation signal, not a separate "no PPE" concept.
+//
+// Vests are deliberately absent: the model can see a vest but has no "missing
+// vest" class, so no real vest check exists. The detection service hides the
+// vest class (HIDDEN_CLASSES) and nothing here shows it, so the site never
+// implies a vest check it can't do.
 const CLASSES = [
   { key: 'helmet', label: 'Helmet', color: 'var(--color-success-600, #2e7d32)', hazard: false },
-  { key: 'vest', label: 'Vest', color: 'var(--color-success-600, #2e7d32)', hazard: false },
   { key: 'head', label: 'No Helmet', color: 'var(--color-danger-600, #f44336)', hazard: true },
 ]
 
@@ -23,7 +27,7 @@ const BOX_SAFE = '#4caf50'
 const BOX_HAZARD = '#f44336'
 const POLL_INTERVAL_MS = 2000
 
-const EMPTY_COUNTS = { helmet: 0, vest: 0, head: 0 }
+const EMPTY_COUNTS = { helmet: 0, head: 0 }
 
 function boxColor(detection) {
   return detection.hazard ? BOX_HAZARD : BOX_SAFE
@@ -150,7 +154,7 @@ export default function LiveMonitoring({ projectId }) {
 
   useEffect(() => {
     if (!token || !projectId) return
-    const socket = connectSocket(token)
+    const { socket, stopRejoining } = joinProjectRoom(token, projectId)
 
     const handleDetections = (payload) => {
       if (payload.cameraId !== cameraId) return
@@ -158,19 +162,21 @@ export default function LiveMonitoring({ projectId }) {
     }
 
     const handleAlert = (alert) => {
+      // The socket may still be in rooms of projects opened earlier.
+      if (alert.projectId !== projectId) return
       setAlerts((prev) => [alert, ...prev].slice(0, 10))
       push({
         variant: 'danger',
-        title: `${alert.violationType.replace('_', ' ')} detected${alert.worker ? ` — ${alert.worker.name}` : ''}`,
+        title: `${alert.violationType.replace('_', ' ')} detected — ${alert.worker ? alert.worker.name : 'unidentified person'}`,
         message: `${alert.camera?.name ?? 'Camera'} · confidence ${Number(alert.confidenceScore).toFixed(2)}`,
       })
     }
 
-    socket.emit('project:join', { projectId })
     socket.on('safety:detections', handleDetections)
     socket.on('safety:alert', handleAlert)
 
     return () => {
+      stopRejoining()
       socket.off('safety:detections', handleDetections)
       socket.off('safety:alert', handleAlert)
     }
@@ -191,6 +197,15 @@ export default function LiveMonitoring({ projectId }) {
   const aiAvailable = snapshot?.aiService?.available !== false
   const modelLoaded = snapshot?.modelLoaded === true
   const camera = cameras.find((c) => c.id === cameraId)
+  // A laptop-webcam camera can only stream while the webcam is assigned to
+  // it. Assignment is changed explicitly in the Live monitoring panel; this
+  // panel only reflects it and never takes the webcam itself.
+  const device = useCameraDevice(camera)
+  const webcamNotHere = device.local && device.status?.state !== 'here'
+  const deviceState = device.status?.state
+  useEffect(() => {
+    if (deviceState === 'here') setStreamFailed(false)
+  }, [deviceState])
 
   const chartData = useMemo(
     () => CLASSES.map((c) => ({ name: c.label, count: counts[c.key] || 0, fill: c.hazard ? BOX_HAZARD : BOX_SAFE })),
@@ -212,7 +227,7 @@ export default function LiveMonitoring({ projectId }) {
     {
       key: 'worker',
       header: 'Worker',
-      render: (row) => row.worker?.name || <span className="ds-muted">—</span>,
+      render: (row) => row.worker?.name || <span className="ds-muted">Unidentified</span>,
     },
     { key: 'confidenceScore', header: 'Confidence', render: (row) => Number(row.confidenceScore).toFixed(2) },
     { key: 'createdAt', header: 'When', render: (row) => new Date(row.createdAt).toLocaleTimeString() },
@@ -283,8 +298,17 @@ export default function LiveMonitoring({ projectId }) {
               </Button>
             </div>
 
+            {/* ▼ EDIT: Live safety monitoring video box (styles: App.css ".safety-stream") */}
             <div className="safety-stream">
-              {!streamOn ? (
+              {webcamNotHere ? (
+                <p className="camera-tile__placeholder">
+                  {!device.status
+                    ? `Checking the ${deviceNoun(camera?.rtspUrl)}…`
+                    : device.status.state === 'free'
+                      ? `The ${deviceLabel(camera?.rtspUrl)} is not assigned to this camera. Use "Use ${deviceNoun(camera?.rtspUrl)} here" in Live monitoring above to start detection on it.`
+                      : `The ${deviceLabel(camera?.rtspUrl)} is in use by ${holderLabel(device.status)}.`}
+                </p>
+              ) : !streamOn ? (
                 <p className="camera-tile__placeholder">Stream paused.</p>
               ) : streamFailed ? (
                 <p className="camera-tile__placeholder">
@@ -321,6 +345,7 @@ export default function LiveMonitoring({ projectId }) {
               </p>
             )}
 
+            {/* ▼ EDIT: Helmet / No Helmet count tiles (labels come from const CLASSES at the top of this file) */}
             <div className="safety-stats">
               {CLASSES.map((cls) => (
                 <div

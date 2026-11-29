@@ -135,16 +135,22 @@ ALERT_COOLDOWN_SECONDS = float(os.getenv("ALERT_COOLDOWN_SECONDS", str(15 * 60))
 # Per-worker face matching
 # --------------------------------------------------------------------------
 #
-# Only an enrolled worker can ever be reported as a violation (a bare head on
-# someone who isn't an enrolled worker - a visitor, someone not yet enrolled -
-# is shown on the annotated feed for situational awareness but never alerted
-# or counted as a hazard). This means every hazard detection needs a face
-# match against that camera's project's enrolled workers before it can become
-# an alert, using the same ArcFace/cosine-similarity approach already used for
+# Every hazard detection is face-matched against that camera's project's
+# enrolled workers, so a violation names the worker when it can.
+#
+# A hazard that matches nobody (a visitor, a worker not yet enrolled) is still
+# a real PPE violation on site, so by default it is reported as an
+# *unidentified* violation (workerId null) instead of being dropped - otherwise
+# a site with no enrolled faces would never record a single live alert. Set
+# ALERT_UNIDENTIFIED_VIOLATIONS=false to restore the stricter rule: only
+# matched, enrolled workers are ever alerted; others are shown on the feed only.
+#
+# Matching uses the same ArcFace/cosine-similarity approach already used for
 # attendance (see services/attendance_detector.py) - reused here rather than
 # reinvented, including the same threshold-is-a-similarity-not-a-distance
 # caveat documented in scripts/match_face.py.
 FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.68"))
+ALERT_UNIDENTIFIED = os.getenv("ALERT_UNIDENTIFIED_VIOLATIONS", "true").strip().lower() != "false"
 FACE_MATCH_MODEL = "ArcFace"
 # "opencv", not "retinaface": retinaface crashes outright in this project's
 # actual installed combo (deepface==0.0.71 + retina-face==0.0.18 + TF 2.15) -
@@ -170,6 +176,13 @@ MAX_WORKERS = int(os.getenv("MAX_CAMERA_WORKERS", "8"))
 # planned 4-class hardhat/construction_worker/ppe/no_ppe scheme, which this
 # project never actually trained.
 CLASS_NAMES = ["helmet", "vest", "head"]
+
+# Classes the model can detect but the site must not show. `vest` is hidden by
+# default: there is no "missing vest" class, so vest detections can't drive a
+# real NO_VEST violation, and showing vest boxes/counts would suggest a vest
+# check that doesn't exist. Hidden detections are dropped before drawing,
+# counting, alerting or reporting. Set HIDDEN_CLASSES= (empty) to show all.
+HIDDEN_CLASSES = {c.strip().lower() for c in os.getenv("HIDDEN_CLASSES", "vest").split(",") if c.strip()}
 
 # `head` (bare head, no helmet) is this model's actual hazard signal. The
 # no_ppe/no_helmet/no_vest spellings are kept too in case a future retrain
@@ -271,6 +284,11 @@ def get_class_names() -> dict[int, str]:
     wrapper itself - only on the underlying nn.Module (`model.model.names`).
     Checking the wrapper first keeps this working if that pin is ever upgraded.
     """
+    return {i: n for i, n in _all_class_names().items() if str(n).strip().lower() not in HIDDEN_CLASSES}
+
+
+def _all_class_names() -> dict[int, str]:
+    """Every class the model knows, hidden ones included (for decoding ids)."""
     if _model is not None:
         names = getattr(_model, "names", None) or getattr(_model.model, "names", None)
         if names:
@@ -342,6 +360,11 @@ def _get_enrolled_workers(camera_id: str) -> dict:
     return fresh
 
 
+# Serialises use of the one shared ArcFace model: violation attribution runs
+# on camera threads and the attendance scan on a request thread.
+_face_lock = threading.Lock()
+
+
 def match_enrolled_worker(face_crop, camera_id: str | None) -> tuple[str | None, str | None, float]:
     """Return (worker_id, worker_name, similarity) for the best enrolled match,
     or (None, None, 0.0) if no enrolled worker matches (or none are enrolled,
@@ -360,12 +383,13 @@ def match_enrolled_worker(face_crop, camera_id: str | None) -> tuple[str | None,
     try:
         from deepface import DeepFace
 
-        embedding = DeepFace.represent(
-            img_path=face_crop,
-            model_name=FACE_MATCH_MODEL,
-            detector_backend=FACE_MATCH_DETECTOR_BACKEND,
-            enforce_detection=True,
-        )
+        with _face_lock:
+            embedding = DeepFace.represent(
+                img_path=face_crop,
+                model_name=FACE_MATCH_MODEL,
+                detector_backend=FACE_MATCH_DETECTOR_BACKEND,
+                enforce_detection=True,
+            )
     except ValueError:
         return None, None, 0.0  # no face in the crop
     except Exception:
@@ -486,6 +510,10 @@ class CameraWorker:
         self._frame_seq = 0
         self._cooldowns: dict[str, float] = {}
         self.state = WorkerState()
+        # Set for a local device explicitly assigned to this camera (see
+        # assign_device): it keeps running - and detecting - with no viewers,
+        # until released or reassigned by a user.
+        self.pinned = False
         self.started_at = time.time()
         self.last_viewer_at = time.time()
 
@@ -511,6 +539,9 @@ class CameraWorker:
         with self._frame_event:
             self._frame_event.notify_all()
 
+    def join(self, timeout: float | None = None) -> None:
+        self._thread.join(timeout)
+
     @property
     def alive(self) -> bool:
         return self._thread.is_alive() and not self._stop.is_set()
@@ -518,11 +549,21 @@ class CameraWorker:
     # -- capture loop ------------------------------------------------------
 
     def _open(self):
-        # CAP_FFMPEG is right for network/file sources; leave the backend to
-        # OpenCV for local devices so Windows/DirectShow and V4L2 both work.
+        # CAP_FFMPEG is right for network/file sources.
         if self.source_type in ("rtsp", "http", "file", "rtmp", "udp", "tcp"):
             capture = cv2.VideoCapture(self.capture_arg, cv2.CAP_FFMPEG)
+        elif self.source_type == "device_index" and os.name == "nt":
+            # Windows: DirectShow first. OpenCV's default there (Media
+            # Foundation) took ~24 s to open a plain USB camera - measured,
+            # every time - past the Node API's 12 s first-frame timeout, so
+            # the feed always failed; DirectShow opened it in under a second.
+            # Fall back to the default for devices DirectShow can't open.
+            capture = cv2.VideoCapture(self.capture_arg, cv2.CAP_DSHOW)
+            if not capture.isOpened():
+                capture.release()
+                capture = cv2.VideoCapture(self.capture_arg)
         else:
+            # Linux V4L2 and others: let OpenCV pick its native backend.
             capture = cv2.VideoCapture(self.capture_arg)
 
         # Keep the decoder from queueing stale frames: on a live feed we always
@@ -620,7 +661,7 @@ class CameraWorker:
         # only accepts a real file path here, not an in-memory frame.
         cv2.imwrite(str(self._infer_frame_path), frame)
         detected = model.predict(source=str(self._infer_frame_path), conf=CONFIDENCE_THRESHOLD, verbose=False)[0]
-        names = get_class_names()
+        names = _all_class_names()
 
         # Same version gap: predict() returns a plain [N, 6] tensor
         # (x1, y1, x2, y2, conf, cls) per image here, not a Results object
@@ -628,6 +669,8 @@ class CameraWorker:
         detections: list[Detection] = []
         for x1, y1, x2, y2, confidence, cls_id in detected.tolist():
             label = str(names.get(int(cls_id), int(cls_id))).strip().lower()
+            if label in HIDDEN_CLASSES:
+                continue
             det = Detection(
                 label=label,
                 confidence=float(confidence),
@@ -658,14 +701,15 @@ class CameraWorker:
         crop = frame[max(0, y1 - pad_y):min(height, y2 + pad_y), max(0, x1 - pad_x):min(width, x2 + pad_x)]
 
         if crop.size == 0:
-            det.hazard = False
+            if not ALERT_UNIDENTIFIED:
+                det.hazard = False
             return
 
         worker_id, worker_name, _ = match_enrolled_worker(crop, self.camera_id)
         if worker_id:
             det.worker_id = worker_id
             det.worker_name = worker_name
-        else:
+        elif not ALERT_UNIDENTIFIED:
             det.hazard = False
 
     def _annotate(self, frame, detections: list[Detection]):
@@ -744,21 +788,24 @@ class CameraWorker:
     def _maybe_alert(self, detections: list[Detection], frame) -> None:
         """POST the highest-confidence hazard per (worker, violation type), rate-limited.
 
-        Only detections already attributed to an enrolled worker reach here -
-        `_attribute_worker` downgrades anything unmatched to hazard=False, so
-        an unidentified bare head never becomes an alert. The Node API applies
+        A hazard matched to an enrolled worker is reported against that worker;
+        an unmatched one is reported as unidentified (workerId null), unless
+        ALERT_UNIDENTIFIED_VIOLATIONS=false, in which case `_attribute_worker`
+        has already downgraded it to hazard=False. The Node API applies
         its own matching cooldown; this one exists so a busy site does not
         spend the whole frame budget on HTTP round-trips the server will only
         reject.
         """
-        hazards = [d for d in detections if d.hazard and d.worker_id]
+        hazards = [d for d in detections if d.hazard and (d.worker_id or ALERT_UNIDENTIFIED)]
         if not hazards or not self.camera_id:
             return
 
         by_key: dict[tuple[str, str], Detection] = {}
         for det in hazards:
             violation = VIOLATION_TYPE_MAP.get(det.label, NO_PPE_VIOLATION_TYPE)
-            key = (det.worker_id, violation)
+            # Unidentified people share one key, so one bare head in frame for
+            # a while alerts once per cooldown, not once per inference.
+            key = (det.worker_id or "unidentified", violation)
             if key not in by_key or det.confidence > by_key[key].confidence:
                 by_key[key] = det
 
@@ -853,6 +900,20 @@ class CameraWorker:
                 self.last_viewer_at = time.time()
                 yield payload
 
+    def latest_raw_frame(self, after_seq: int = -1, timeout: float = 2.0) -> tuple[int, bytes | None]:
+        """(seq, JPEG) of the newest unannotated frame newer than `after_seq`.
+
+        Waits up to `timeout` for one; returns (after_seq, None) if none came.
+        Counts as viewing, so an unpinned worker isn't reaped mid-scan.
+        """
+        self.last_viewer_at = time.time()
+        with self._frame_event:
+            if self._frame_seq == after_seq:
+                self._frame_event.wait(timeout=timeout)
+            if self._frame_seq == after_seq:
+                return after_seq, None
+            return self._frame_seq, (self._latest_raw_jpeg or self._latest_jpeg)
+
     def snapshot(self) -> dict:
         with self._lock:
             state = self.state
@@ -891,9 +952,58 @@ _workers: dict[str, CameraWorker] = {}
 _workers_lock = threading.Lock()
 
 
-def get_worker(source: str | None = None, camera_id: str | None = None) -> CameraWorker:
-    """Return the worker for `source`, starting it on first use."""
+class DeviceNotAssigned(Exception):
+    """A local device (webcam) is not assigned to the requested camera."""
+
+    def __init__(self, source: str, holder_camera_id: str | None):
+        super().__init__(source)
+        self.source = source
+        self.holder_camera_id = holder_camera_id
+
+
+def _device_workers_locked(resolved: str) -> list[tuple[str, CameraWorker]]:
+    """Live workers currently holding local device `resolved`. Caller holds the lock."""
+    return [
+        (k, w) for k, w in _workers.items()
+        if w.alive and w.source == resolved and w.source_type == "device_index"
+    ]
+
+
+def _resolve(source: str | None) -> tuple[str, str]:
     resolved = (source or CAMERA_SOURCE).strip()
+    try:
+        _, source_type = resolve_source(resolved)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return resolved, source_type
+
+
+def _start_worker_locked(resolved: str, camera_id: str | None, key: str) -> CameraWorker:
+    """Create, start and register a worker. Caller holds the lock."""
+    if len(_workers) >= MAX_WORKERS:
+        _reap_locked()
+        if len(_workers) >= MAX_WORKERS:
+            raise HTTPException(503, f"Too many active cameras (max {MAX_WORKERS})")
+    try:
+        worker = CameraWorker(resolved, camera_id).start()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _workers[key] = worker
+    return worker
+
+
+def get_worker(source: str | None = None, camera_id: str | None = None) -> CameraWorker:
+    """Return the worker for `source`, starting it on first use.
+
+    A local device (webcam index) is different: it can be opened by only one
+    capture at a time, and several Camera rows - in different projects - may
+    point at the same laptop webcam. Which camera gets it is the user's
+    decision, made explicitly through assign_device(). Viewing or polling a
+    camera never moves the device, so pausing or stopping one feed cannot
+    silently hand the webcam to another. Raises DeviceNotAssigned when the
+    device is not assigned to this camera.
+    """
+    resolved, source_type = _resolve(source)
     key = f"{resolved}|{camera_id or DEFAULT_CAMERA_ID or ''}"
 
     with _workers_lock:
@@ -901,18 +1011,83 @@ def get_worker(source: str | None = None, camera_id: str | None = None) -> Camer
         if worker is not None and worker.alive:
             return worker
 
-        if len(_workers) >= MAX_WORKERS:
-            _reap_locked()
-            if len(_workers) >= MAX_WORKERS:
-                raise HTTPException(503, f"Too many active cameras (max {MAX_WORKERS})")
+        if source_type == "device_index":
+            holders = _device_workers_locked(resolved)
+            # A real camera needs an explicit assignment. The cameraless dev
+            # fallback (CAMERA_SOURCE, no cameraId) may use a *free* device.
+            if camera_id or holders:
+                holder = holders[0][1].camera_id if holders else None
+                raise DeviceNotAssigned(resolved, holder)
 
-        try:
-            worker = CameraWorker(resolved, camera_id).start()
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+        return _start_worker_locked(resolved, camera_id, key)
 
-        _workers[key] = worker
+
+def assign_device(source: str, camera_id: str) -> CameraWorker:
+    """Give local device `source` to `camera_id`, stopping whichever camera held it."""
+    resolved, source_type = _resolve(source)
+    if source_type != "device_index":
+        raise HTTPException(400, f"{resolved!r} is not a local device")
+    if not camera_id:
+        raise HTTPException(400, "cameraId is required")
+    key = f"{resolved}|{camera_id}"
+
+    with _workers_lock:
+        current = _workers.get(key)
+        if current is not None and current.alive:
+            current.pinned = True
+            # Re-assigning counts as starting the feed again: clear its alert
+            # cooldowns so the next violation alerts at once. (A freshly
+            # created worker below starts with none.)
+            current._cooldowns.clear()
+            return current
+        previous = [w for k, w in _device_workers_locked(resolved) if k != key]
+        for k, w in list(_workers.items()):
+            if w in previous:
+                w.stop()
+                _workers.pop(k, None)
+        if previous:
+            log.info("Reassigning device %s to camera %s", resolved, camera_id)
+
+    # Wait outside the lock for the previous holder to release the device;
+    # otherwise the new worker's first open fails and it only retries after
+    # OPEN_RETRY_SECONDS.
+    for old in previous:
+        old.join(timeout=5.0)
+
+    with _workers_lock:
+        worker = _start_worker_locked(resolved, camera_id, key)
+        worker.pinned = True
+        log.info("Device %s assigned to camera %s", resolved, camera_id)
         return worker
+
+
+def release_device(source: str, camera_id: str) -> bool:
+    """Stop `camera_id`'s use of local device `source`. False if it did not hold it."""
+    resolved, _ = _resolve(source)
+    key = f"{resolved}|{camera_id}"
+    with _workers_lock:
+        worker = _workers.pop(key, None)
+    if worker is None:
+        return False
+    worker.stop()
+    worker.join(timeout=5.0)
+    log.info("Device %s released by camera %s", resolved, camera_id)
+    return True
+
+
+def list_devices() -> list[dict]:
+    """Which camera currently holds each local device."""
+    with _workers_lock:
+        return [
+            {
+                "source": w.source,
+                "cameraId": w.camera_id,
+                "connected": w.state.connected,
+                "pinned": w.pinned,
+            }
+            for _, w in _workers.items()
+            if w.alive and w.source_type == "device_index"
+        ]
 
 
 def _reap_locked() -> None:
@@ -920,6 +1095,8 @@ def _reap_locked() -> None:
     now = time.time()
     for key, worker in list(_workers.items()):
         idle = now - worker.last_viewer_at
+        if worker.alive and worker.pinned:
+            continue
         if not worker.alive or idle > IDLE_SHUTDOWN_SECONDS:
             worker.stop()
             _workers.pop(key, None)
@@ -941,8 +1118,40 @@ threading.Thread(target=_reaper, name="worker-reaper", daemon=True).start()
 # --------------------------------------------------------------------------
 
 @asynccontextmanager
+def _warm_up() -> None:
+    """Pay the one-off start-up costs before the first viewer does.
+
+    The first YOLO inference (~10 s on CPU) and the first face match - which
+    imports TensorFlow and loads ArcFace (~10 s) - both run inside a camera's
+    capture thread before its first frame is published. Cold, that delays the
+    first frame past the Node API's 12 s first-frame timeout, so the first
+    stream after every restart failed with 504. Done once here instead, in the
+    background, so start-up itself is not delayed.
+    """
+    model = load_model()
+    if model is not None:
+        try:
+            import numpy as np
+
+            blank = SERVICE_ROOT / "data" / "output" / "_warmup.jpg"
+            blank.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(blank), np.zeros((480, 640, 3), dtype=np.uint8))
+            # Same call shape as CameraWorker._infer (8.0.0 needs a file path).
+            model.predict(source=str(blank), conf=CONFIDENCE_THRESHOLD, verbose=False)
+        except Exception:
+            log.exception("YOLO warm-up failed; the first inference will be slower")
+    try:
+        from deepface import DeepFace
+
+        DeepFace.build_model(FACE_MATCH_MODEL)
+    except Exception as exc:
+        log.warning("Face-match warm-up skipped (%s); the first match will be slower", exc)
+    log.info("Warm-up complete: model and face matching are ready")
+
+
 async def lifespan(_app: FastAPI):
     load_model()
+    threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
     log.info(
         "safety_stream ready on :%s (default source=%r type=%s, conf=%.2f, model=%s)",
         STREAM_PORT, CAMERA_SOURCE, CAMERA_TYPE, CONFIDENCE_THRESHOLD,
@@ -997,7 +1206,13 @@ def stream(
     annotate: bool = Query(True, description="Draw detection boxes on the frames"),
 ):
     """multipart/x-mixed-replace MJPEG - drop straight into an <img src>."""
-    worker = get_worker(source, camera_id)
+    try:
+        worker = get_worker(source, camera_id)
+    except DeviceNotAssigned as exc:
+        return JSONResponse(
+            {"error": f"device {exc.source} is not assigned to this camera", "holderCameraId": exc.holder_camera_id},
+            status_code=409,
+        )
 
     def generate():
         try:
@@ -1026,8 +1241,172 @@ def detections_latest(
     camera_id: str | None = Query(None, alias="cameraId"),
 ):
     """Current detections, per-class counts and recent alerts for one camera."""
-    worker = get_worker(source, camera_id)
+    try:
+        worker = get_worker(source, camera_id)
+    except DeviceNotAssigned as exc:
+        # Same shape as a disconnected worker's snapshot, so callers need no
+        # special case - the device is simply not assigned to this camera.
+        return JSONResponse({
+            "source": exc.source,
+            "sourceType": "device_index",
+            "cameraId": camera_id,
+            "connected": False,
+            "modelLoaded": _model is not None,
+            "modelError": _model_error,
+            "lastError": f"device {exc.source} is not assigned to this camera",
+            "frameSize": {"width": 0, "height": 0},
+            "detections": [],
+            "counts": {name: 0 for name in get_class_names().values()},
+            "hazardCount": 0,
+        })
     return JSONResponse(worker.snapshot())
+
+
+@app.get("/devices")
+def devices() -> dict:
+    """Local devices and the camera each is assigned to."""
+    return {"devices": list_devices()}
+
+
+@app.post("/devices/assign")
+def devices_assign(
+    source: str = Query(...),
+    camera_id: str = Query(..., alias="cameraId"),
+) -> dict:
+    """Assign a local device to a camera, moving it from any other camera."""
+    worker = assign_device(source, camera_id)
+    return {"source": worker.source, "cameraId": worker.camera_id}
+
+
+@app.post("/devices/release")
+def devices_release(
+    source: str = Query(...),
+    camera_id: str = Query(..., alias="cameraId"),
+) -> dict:
+    """Free a local device held by this camera."""
+    return {"released": release_device(source, camera_id)}
+
+
+# --------------------------------------------------------------------------
+# On-demand attendance scan ("Detect & mark attendance" in the app)
+# --------------------------------------------------------------------------
+
+def _embed_face(frame):
+    """L2-normalised ArcFace embedding of the face in `frame`, or None if no face."""
+    import numpy as np
+    from deepface import DeepFace
+
+    try:
+        with _face_lock:
+            embedding = DeepFace.represent(
+                img_path=frame,
+                model_name=FACE_MATCH_MODEL,
+                detector_backend=FACE_MATCH_DETECTOR_BACKEND,
+                enforce_detection=True,
+            )
+    except ValueError:
+        return None  # no face in this frame
+    vector = np.array(embedding, dtype=np.float64)
+    norm = np.linalg.norm(vector)
+    return vector / norm if norm else None
+
+
+def _record_checkin(worker_id: str, confidence: float) -> str:
+    """POST a check-in to the Node API. Returns checked_in | already_checked_in | error.
+
+    Same endpoint as services/attendance_detector.py, so the server's
+    one-check-in-per-worker-per-day rule and live socket update both apply.
+    """
+    try:
+        response = requests.post(
+            f"{NODE_API_URL}/api/internal/attendance-record",
+            json={"workerId": worker_id, "confidence": round(float(confidence), 4)},
+            headers={"X-Internal-Token": INTERNAL_TOKEN},
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        log.error("Attendance check-in POST failed: %s", exc)
+        return "error"
+    if response.status_code == 201:
+        return "checked_in"
+    if response.status_code == 200 and response.json().get("duplicate"):
+        return "already_checked_in"
+    log.error("Attendance check-in rejected (%s): %s", response.status_code, response.text[:200])
+    return "error"
+
+
+@app.post("/attendance/scan")
+def attendance_scan(
+    source: str = Query(...),
+    camera_id: str = Query(..., alias="cameraId"),
+    seconds: float = Query(12.0, ge=3.0, le=30.0),
+):
+    """Look for enrolled workers' faces on a camera for `seconds`, and check them in.
+
+    Reads the frames this service is already decoding for the camera - it
+    never opens the device a second time - so for a laptop webcam the webcam
+    must be assigned to this camera first. The enrolled-worker list is
+    fetched fresh (not the 5-minute alert cache), so a worker enrolled a
+    moment ago is recognised. Stops early once every enrolled worker matched.
+    """
+    import numpy as np
+
+    try:
+        worker = get_worker(source, camera_id)
+    except DeviceNotAssigned as exc:
+        return JSONResponse(
+            {"error": f"device {exc.source} is not assigned to this camera", "holderCameraId": exc.holder_camera_id},
+            status_code=409,
+        )
+
+    enrolled = _fetch_enrolled_workers(camera_id)
+    result = {
+        "threshold": FACE_MATCH_THRESHOLD,
+        "enrolledWorkers": len(enrolled["ids"]),
+        "framesChecked": 0,
+        "facesSeen": 0,
+        "closestUnmatched": None,
+        "matches": [],
+    }
+    if enrolled["vectors"] is None:
+        return result
+
+    matched: dict[str, dict] = {}
+    seq = -1
+    deadline = time.time() + seconds
+    while time.time() < deadline and len(matched) < len(enrolled["ids"]):
+        seq, jpeg = worker.latest_raw_frame(seq, timeout=min(2.0, max(0.1, deadline - time.time())))
+        if jpeg is None:
+            continue
+        frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            continue
+        result["framesChecked"] += 1
+
+        probe = _embed_face(frame)
+        if probe is None:
+            continue
+        result["facesSeen"] += 1
+
+        similarities = enrolled["vectors"] @ probe
+        best = int(np.argmax(similarities))
+        score = float(similarities[best])
+        if score < FACE_MATCH_THRESHOLD:
+            result["closestUnmatched"] = max(result["closestUnmatched"] or -1.0, round(score, 4))
+            continue
+
+        worker_id = enrolled["ids"][best]
+        if worker_id not in matched:
+            matched[worker_id] = {
+                "workerId": worker_id,
+                "name": enrolled["names"][best],
+                "confidence": round(score, 4),
+                "status": _record_checkin(worker_id, score),
+            }
+            log.info("Attendance scan: %s -> %s (%.4f)", enrolled["names"][best], matched[worker_id]["status"], score)
+
+    result["matches"] = list(matched.values())
+    return result
 
 
 @app.get("/stats")
@@ -1061,4 +1440,6 @@ def cameras() -> dict:
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host=os.getenv("STREAM_HOST", "0.0.0.0"), port=STREAM_PORT)
+    # Loopback by default: the browser reaches this only through the Node
+    # proxy, which is where access control lives (routes/safetyDetection.js).
+    uvicorn.run(app, host=os.getenv("STREAM_HOST", "127.0.0.1"), port=STREAM_PORT)

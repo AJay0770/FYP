@@ -44,6 +44,7 @@ app.get('/api/health', (req, res) => {
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/projects', require('./routes/projects'));
+app.use('/api/users', require('./routes/users'));
 app.use('/api/projects/:id/updates', require('./routes/updates'));
 app.use('/api/projects/:id/materials', require('./routes/materials'));
 app.use('/api/projects/:id/chat', require('./routes/chat'));
@@ -58,6 +59,7 @@ app.use('/api/projects/:id/media', require('./routes/media'));
 // Camera streaming/recording are addressed by camera id, not nested under project.
 app.use('/api/cameras', require('./routes/cameraStream'));
 app.use('/api/cameras', require('./routes/cameraClips'));
+app.use('/api/cameras', require('./routes/cameraDevice'));
 
 // AI safety detection: annotated stream + live detections. Mounted at /api so the
 // paths read /api/stream/safety and /api/detections/latest — these are about the
@@ -79,6 +81,9 @@ app.use('/api/billing/webhook', require('./routes/webhooks/easypaisa'));
 require('./utils/ffmpeg')
   .detectTimeoutFlag()
   .catch((err) => console.error('ffmpeg probe failed:', err.message));
+require('./utils/ffmpeg')
+  .detectLocalVideoDevices()
+  .catch((err) => console.error('ffmpeg device probe failed:', err.message));
 
 // Scheduled report generation. Opt-out via DISABLE_CRON=true so short-lived
 // processes (tests, one-off scripts) don't hold the event loop open.

@@ -6,14 +6,18 @@ import RegisterPage from './pages/RegisterPage'
 import LoginPage from './pages/LoginPage'
 import ProjectListPage from './pages/ProjectListPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
+import NewProjectPage from './pages/NewProjectPage'
 import BillingPage from './pages/BillingPage'
+import UsersPage from './pages/UsersPage'
 import ComponentGallery from './pages/ComponentGallery'
+import MediaBanner from './components/MediaBanner'
+import { HERO_POSTER, HERO_VIDEO } from './utils/projectMedia'
 import './App.css'
 
 function AppContent() {
   const { user, logout } = useContext(AuthContext)
   const [apiStatus, setApiStatus] = useState('checking')
-  const [view, setView] = useState('list') // list | detail | billing | gallery
+  const [view, setView] = useState('list') // list | create | detail | billing | users | gallery
   const [selectedProjectId, setSelectedProjectId] = useState(null)
 
   useEffect(() => {
@@ -21,6 +25,12 @@ function AppContent() {
       .then(() => setApiStatus('connected'))
       .catch(() => setApiStatus('disconnected'))
   }, [])
+
+  // Views swap in place (no router), so the browser keeps the previous view's
+  // scroll offset. Start each newly shown view from the top instead.
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [view, selectedProjectId])
 
   const handleSelectProject = (projectId) => {
     setSelectedProjectId(projectId)
@@ -42,7 +52,8 @@ function AppContent() {
     <>
       <a className="ds-skip-link" href="#main">Skip to main content</a>
 
-      <header className="app-header">
+      {/* ▼ EDIT: top bar content (logo, API status, nav buttons, log out). Styles: App.css ".app-header" */}
+      <header className="app-header ds-on-dark">
         <div className="app-header__inner">
           <Row>
             <span className="app-header__brand">BuildSite&nbsp;360</span>
@@ -53,9 +64,19 @@ function AppContent() {
 
           {user && (
             <Row>
+              {/* ▼ EDIT: right side of the top bar: user email/role and the nav buttons (Users, Billing, Components, Log out) */}
               <span className="app-header__user">
                 {user.email} <Badge variant="info">{user.role}</Badge>
               </span>
+              {user.role === 'ADMIN' && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setView(view === 'users' ? 'list' : 'users')}
+                >
+                  {view === 'users' ? 'Projects' : 'Users'}
+                </Button>
+              )}
               {user.role === 'ADMIN' && (
                 <Button
                   variant="ghost"
@@ -78,24 +99,36 @@ function AppContent() {
         </div>
       </header>
 
+      {/* ▼ EDIT: which page shows for each view (list / create / detail / billing / users / gallery) */}
       <main id="main" className="app-main">
         {user ? (
           <>
-            {view === 'list' && <ProjectListPage onSelectProject={handleSelectProject} />}
+            {view === 'list' && (
+              <ProjectListPage onSelectProject={handleSelectProject} onCreateProject={() => setView('create')} />
+            )}
+            {view === 'create' && (
+              <NewProjectPage
+                onCancel={handleBackToList}
+                onCreated={(project) => handleSelectProject(project.id)}
+                onOpenBilling={() => setView('billing')}
+              />
+            )}
             {view === 'detail' && (
               <ProjectDetailPage projectId={selectedProjectId} onBack={handleBackToList} />
             )}
             {view === 'billing' && <BillingPage />}
+            {view === 'users' && <UsersPage />}
             {view === 'gallery' && <ComponentGallery onBack={() => setView('list')} />}
           </>
         ) : (
           <div className="app-auth">
-            <div className="app-auth__intro">
+            <MediaBanner videoSrc={HERO_VIDEO} poster={HERO_POSTER} className="app-auth__intro">
+              <div className="ds-eyebrow">Construction site intelligence</div>
               <h1>BuildSite 360</h1>
-              <p className="ds-muted">
+              <p>
                 Site monitoring with real-time safety detection, material tracking, and attendance.
               </p>
-            </div>
+            </MediaBanner>
             <div className="app-auth__forms">
               <LoginPage />
               <RegisterPage />
