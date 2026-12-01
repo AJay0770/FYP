@@ -85,7 +85,7 @@ curl -X POST http://localhost:3000/api/auth/logout \
 curl -X POST http://localhost:3000/api/projects \
   -H "Authorization: Bearer {ADMIN_TOKEN}" \
   -H "Content-Type: application/json" \
-  -d {\"name\":\"Test Project\",\"gpsLat\":40.7128,\"gpsLng\":-74.0060,\"address\":\"123 Main St\",\"clientId\":\"{CLIENT_ID}\",\"startDate\":\"2024-09-01T00:00:00Z\",\"expectedCompletionDate\":\"2024-12-31T00:00:00Z\",\"budgetEstimate\":500000}
+  -d {\"name\":\"Test Project\",\"gpsLat\":40.7128,\"gpsLng\":-74.0060,\"address\":\"123 Main St\",\"clientId\":\"{CLIENT_ID}\",\"startDate\":\"2024-09-01T00:00:00Z\",\"expectedCompletionDate\":\"2024-12-31T00:00:00Z\"}
 ```
 
 **Prompt 6: List All Projects (ADMIN)**
@@ -519,7 +519,7 @@ ADMIN_TOKEN=$(curl -s -X POST http://localhost:3000/api/auth/login \
 curl -X POST http://localhost:3000/api/projects \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"name":"Admin Test","gpsLat":0,"gpsLng":0,"address":"Test","clientId":"UUID","startDate":"2024-01-01T00:00:00Z","expectedCompletionDate":"2024-12-31T00:00:00Z","budgetEstimate":100000}'
+  -d '{"name":"Admin Test","gpsLat":0,"gpsLng":0,"address":"Test","clientId":"UUID","startDate":"2024-01-01T00:00:00Z","expectedCompletionDate":"2024-12-31T00:00:00Z"}'
 
 # Generate report
 curl -X POST http://localhost:3000/api/projects/{PROJECT_ID}/reports/generate-now \
@@ -581,7 +581,7 @@ ADMIN_TOKEN=$(curl -s -X POST http://localhost:3000/api/auth/login \
 curl -X POST http://localhost:3000/api/projects \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"name":"Quick Test","gpsLat":0,"gpsLng":0,"address":"Test","clientId":"UUID","startDate":"2024-01-01T00:00:00Z","expectedCompletionDate":"2024-12-31T00:00:00Z","budgetEstimate":100000}'
+  -d '{"name":"Quick Test","gpsLat":0,"gpsLng":0,"address":"Test","clientId":"UUID","startDate":"2024-01-01T00:00:00Z","expectedCompletionDate":"2024-12-31T00:00:00Z"}'
 
 # 4. List projects (30 sec)
 curl -X GET http://localhost:3000/api/projects \

@@ -237,6 +237,86 @@ an ENGINEER.
 In production, the static host must serve `index.html` for every path
 (SPA fallback). Vite's dev server already does this.
 
+### Estimation & budgets (BOQ-based)
+
+Projects are created without a budget. The estimate is built from a
+**Bill of Quantities**: every cost is a line item calculated as
+quantity × (1 + wastage%) × rate. The **client-assigned budget** is entered
+separately afterwards. The two budgets are compared but never synced.
+
+**Workflow** (project page → *Estimate & budget* → wizard, or **New project**):
+
+1. **Basics**: name, address, dates, client, engineers, cameras (no budget).
+2. **Land & building**: plot area in marla, kanal, sq ft or sq yd (stored as sq ft),
+   dimensions, covered/open areas, floors, space counts, custom spaces.
+3. **Structure**: excavation, footings, columns, beams, slabs, roof and
+   staircase, with explicit dimensions and optional reinforcement kg.
+4. **Rooms & walls**: room dimensions, doors and windows, and finishes. The
+   server computes floor area, volume, net wall area, ceiling, paint and
+   flooring. Walls compute area minus openings, then volume.
+5. **BOQ**: **Generate suggested BOQ** turns the inputs into proposed lines
+   (bricks/blocks + mortar from walls, plaster/paint/tiles from rooms, and
+   concrete/steel/excavation from structure, all labelled *approximate*). You
+   review each line and accept, edit or discard it. Lines you've edited
+   (*isOverridden*) are never overwritten when you regenerate. You can also add
+   catalog materials or custom lines, and set project-only prices.
+   **Quick estimate** in step 1 skips straight here.
+6. **Labor, machinery & other expenses**, plus a task checklist per phase
+   (Architecture & Planning, Grey Structure, Finishing).
+7. **Estimate**: generate a DRAFT version, review the breakdowns, and set
+   contingency and tax (each applied once). An ADMIN **finalizes** it.
+   Finalized versions are frozen by a database trigger. Later changes become
+   a new revision with a reason, and you can compare any two versions.
+8. **Client budget**: set by the CLIENT (or an ADMIN), with full history.
+9. **Summary**: both budgets, the difference, utilization, remaining budget,
+   potential over-budget and phase shares (with optional caps).
+
+**Prices**: the **Material catalog** (ADMIN/ENGINEER) holds company-wide unit
+prices, with history. A price change re-prices draft lines immediately and
+never touches finalized versions or recorded actuals. If the price changes
+after an estimate is finalized, a banner shows the impact and offers
+**Create revision with current prices**. Seeded catalog prices are **sample
+data**: update them to current market rates.
+
+**Estimation rules** (ADMIN → *Estimation rules*): every coefficient lives in
+the `EstimationRule` table and nothing is hard-coded in the calculation code.
+That covers marla size (default 272.25 sq ft; some regions use 225), bricks
+per cft, mortar/plaster/concrete mix ratios, paint coverage, default
+wastage, steel density per element, default contingency/tax, and warning
+thresholds (80% / 100%). The seeded values are editable defaults. Edits
+apply to new suggestions and estimates; a finalized version keeps the
+values it was built with.
+
+**Actuals & dashboard** (project → *Budget dashboard*): actual spend =
+material deliveries (Materials panel, received × unit cost) + recorded
+*actual expenses*. Each purchase is recorded in one place, so nothing is
+double counted. Expenses are never edited in place: an edit voids the old
+row and records a replacement. Warnings (actual vs estimate, vs client
+budget, phase over its cap, price change > X%) appear as banners and live
+toasts.
+
+**Permissions**: ADMIN can do everything. An assigned ENGINEER edits inputs,
+BOQ, prices, labor/equipment and actuals, but can't set the client budget or
+finalize. The project's CLIENT sets the client budget and views everything
+read-only. These are defined in `server/src/utils/estimationPermissions.js`.
+
+**Commands** (from `server/`):
+
+| Command | What it does |
+|---|---|
+| `npm run seed:estimation` | Loads default rules + sample catalog into an existing DB (insert-only; keeps edits) |
+| `npm run test:unit` | Unit tests for the calculation module (`node:test`, no extra dependency) |
+| `npm run verify:estimation` | Checks the DB immutability triggers and one-draft/one-finalized indexes |
+| `npm run seed` / `seed:full` | Reseed, including a **sample 10 marla house** with a finalized estimate, a cement-price revision, a client budget and actuals (log in as `sampleclient@test.com` / `password123`) |
+
+Existing projects keep working after `prisma migrate deploy`: the old
+`budgetEstimate` value becomes the client-assigned budget (with a history
+row), and the estimate shows "No estimate yet". Their phases are created the
+first time the estimate is opened.
+
+**Not implemented:** CSV import of BOQ or structural quantities (optional in
+the spec). The `IMPORTED` line source exists for it.
+
 ### Test Health Checks
 
 ```bash

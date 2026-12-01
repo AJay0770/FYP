@@ -298,7 +298,6 @@ curl -X POST http://localhost:3000/api/projects \
     "clientId": "{CLIENT_USER_ID}",
     "startDate": "2024-09-01T00:00:00Z",
     "expectedCompletionDate": "2024-12-31T00:00:00Z",
-    "budgetEstimate": 500000,
     "engineerIds": ["{ENGINEER_ID_1}", "{ENGINEER_ID_2}"]
   }
 

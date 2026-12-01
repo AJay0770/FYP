@@ -754,7 +754,10 @@ folders.push({ name: '13 Budget', item: budgetItems });
 // ---------------------------------------------------------------------------
 const catalogItems = [
   test('Catalog as ADMIN', 'GET', '/catalog', { auth: 'adminToken', expect: 200,
-    extra: ['pm.test("seeded sample catalog", function () { const c = pm.response.json(); pm.expect(c.length).to.be.at.least(20); const cement = c.find(function (i) { return i.category === "CEMENT"; }); pm.collectionVariables.set("cementId", cement.id); pm.expect(Number(cement.currentPrice)).to.equal(1400); });'] }),
+    extra: ['pm.test("seeded sample catalog", function () { const c = pm.response.json(); pm.expect(c.length).to.be.at.least(20); const cement = c.find(function (i) { return i.category === "CEMENT"; }); pm.collectionVariables.set("cementId", cement.id); pm.expect(Number(cement.currentPrice)).to.equal(1500); });'] }),
+  // The sample residential project's seed raised cement 1,400 -> 1,500; reset it so the
+  // checks below start from a known price (the reset itself is another history row).
+  test('Reset cement price to 1400', 'PUT', '/catalog/{{cementId}}/price', { auth: 'adminToken', body: { price: 1400, reason: 'e2e reset' }, expect: 200 }),
   test('Catalog as CLIENT (read-only)', 'GET', '/catalog?q=cement', { auth: 'client1Token', expect: 200 }),
   test('Catalog unauthenticated', 'GET', '/catalog', { expect: 401 }),
   test('Catalog categories', 'GET', '/catalog/categories', { auth: 'engineer1Token', expect: 200,
@@ -774,7 +777,7 @@ const catalogItems = [
   test('Same price again is a no-op', 'PUT', '/catalog/{{cementId}}/price', { auth: 'engineer1Token', body: { price: '1450.00' }, expect: 200,
     extra: ['pm.test("unchanged", function () { pm.expect(pm.response.json().unchanged).to.equal(true); });'] }),
   test('Price history records the change', 'GET', '/catalog/{{cementId}}/history', { auth: 'client1Token', expect: 200,
-    extra: ['pm.test("one history row with who and why", function () { const h = pm.response.json().history; pm.expect(h.length).to.equal(1); pm.expect(Number(h[0].oldPrice)).to.equal(1400); pm.expect(Number(h[0].newPrice)).to.equal(1450); pm.expect(h[0].changedBy).to.equal("Engineer One"); pm.expect(h[0].reason).to.equal("Postman"); });'] }),
+    extra: ['pm.test("newest history row has who and why", function () { const h = pm.response.json().history; pm.expect(h.length).to.equal(3); pm.expect(Number(h[0].oldPrice)).to.equal(1400); pm.expect(Number(h[0].newPrice)).to.equal(1450); pm.expect(h[0].changedBy).to.equal("Engineer One"); pm.expect(h[0].reason).to.equal("Postman"); });'] }),
   test('Project prices as owner CLIENT', 'GET', '/projects/{{project1}}/prices', { auth: 'client1Token', expect: 200,
     extra: ['pm.test("cement follows the catalog", function () { const c = pm.response.json().find(function (i) { return i.id === pm.collectionVariables.get("cementId"); }); pm.expect(c.priceSource).to.equal("CATALOG"); pm.expect(Number(c.effectivePrice)).to.equal(1450); });'] }),
   test('Project prices as other CLIENT', 'GET', '/projects/{{project1}}/prices', { auth: 'client2Token', expect: 404 }),
@@ -1047,6 +1050,27 @@ actualItems.push(
 folders.push({ name: '18 Actuals & dashboard', item: actualItems });
 
 // ---------------------------------------------------------------------------
+// Seeded sample residential project (10 marla house)
+// ---------------------------------------------------------------------------
+const SP = '/projects/{{sampleProject}}';
+folders.push({
+  name: '19 Sample residential project',
+  item: [
+    test('Sample project visible to its client', 'GET', SP, { auth: 'adminToken', expect: 200,
+      extra: ['pm.test("revision pending", function () { const p = pm.response.json(); pm.expect(p.estimationStatus).to.equal("DRAFT"); pm.expect(Number(p.clientBudget)).to.be.above(0); });'] }),
+    test('Sample project hidden from other clients', 'GET', SP, { auth: 'client1Token', expect: 404 }),
+    test('Sample land: 10 marla', 'GET', SP + '/estimate/inputs', { auth: 'engineer1Token', expect: 200,
+      extra: ['pm.test("land, floors, rooms, walls, structure", function () { const b = pm.response.json(); pm.expect(Number(b.land.plotAreaSqft)).to.equal(2722.5); pm.expect(b.floors.length).to.equal(2); pm.expect(b.rooms.length).to.be.at.least(15); pm.expect(b.walls.length).to.be.at.least(10); pm.expect(b.structure.length).to.equal(7); });'] }),
+    test('Sample versions: v1 finalized at 1400, v2 revision at 1500', 'GET', SP + '/versions', { auth: 'engineer1Token', expect: 200,
+      extra: ['pm.test("v2 draft with reason, v1 finalized", function () { const vs = pm.response.json().versions; pm.expect(vs[0].status).to.equal("DRAFT"); pm.expect(vs[0].reason).to.include("1,500"); pm.expect(vs[1].status).to.equal("FINALIZED"); pm.expect(Number(vs[0].estimatedTotal)).to.be.above(Number(vs[1].estimatedTotal)); });'] }),
+    test('Sample diff is caused by cement', 'GET', SP + '/versions/diff', { auth: 'engineer1Token', expect: 200,
+      extra: ['pm.test("cement rate change", function () { const d = pm.response.json(); pm.expect(d.categories[0].category).to.equal("CEMENT"); pm.expect(d.items[0].cause).to.equal("RATE"); });'] }),
+    test('Sample dashboard has actuals', 'GET', SP + '/budget/dashboard', { auth: 'engineer1Token', expect: 200,
+      extra: ['pm.test("deliveries + expenses counted once each", function () { const b = pm.response.json(); pm.expect(Number(b.overview.actual.materialEntries)).to.be.above(0); pm.expect(Number(b.overview.actual.recordedExpenses)).to.equal(1035000); });'] }),
+  ],
+});
+
+// ---------------------------------------------------------------------------
 // Health
 // ---------------------------------------------------------------------------
 folders.push({
@@ -1082,6 +1106,7 @@ const collection = {
     { key: 'cameraWorkArea', value: '00000000-0000-4000-8000-000000000202' },
     { key: 'worker1', value: '00000000-0000-4000-8000-000000000301' },
     { key: 'worker2', value: '00000000-0000-4000-8000-000000000302' },
+    { key: 'sampleProject', value: '00000000-0000-4000-8000-000000000103' },
     { key: 'liveToken', value: '' },
     { key: 'materialId', value: '' },
     { key: 'materialId2', value: '' },

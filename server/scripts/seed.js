@@ -3,6 +3,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { PrismaClient } = require('@prisma/client');
 const { ensureEstimationDefaults, ensureProjectPhases } = require('../src/services/estimationSetup');
+const { createSampleResidentialProject } = require('./sampleResidentialProject');
 
 const prisma = new PrismaClient();
 
@@ -95,7 +96,13 @@ async function main() {
   await ensureProjectPhases(prisma, project1.id);
   await ensureProjectPhases(prisma, project2.id);
 
-  const users = { admin, engineer1, engineer2, client1, client2 };
+  console.log('Creating the sample residential project (10 marla house: estimate, revision, actuals)...');
+  const sampleClient = await prisma.user.create({
+    data: { name: 'Sample Client (Mr. Khan)', email: 'sampleclient@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
+  });
+  const sample = await createSampleResidentialProject(prisma, { adminId: admin.id, engineerId: engineer1.id, clientId: sampleClient.id });
+
+  const users = { admin, engineer1, engineer2, client1, client2, sampleClient };
 
   console.log('\n=== Seed complete ===\n');
 
@@ -107,6 +114,8 @@ async function main() {
   console.log('\nProject IDs:');
   console.log(`  project1 (Riverside Tower, client1, engineer1): ${project1.id}`);
   console.log(`  project2 (Lakeside Villas, client2, engineer2): ${project2.id}`);
+  console.log(`  sample   (10 marla house, sampleclient, engineer1): ${sample.projectId}`);
+  console.log(`           v1 ${sample.v1Total} finalized -> v2 ${sample.v2Total} draft (cement 1,400 -> 1,500), client budget ${sample.clientBudget}`);
 
   console.log('\nSample JWT access tokens (24h expiry, payload: userId + role):');
   for (const [key, user] of Object.entries(users)) {

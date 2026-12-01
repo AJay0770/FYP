@@ -33,7 +33,7 @@
 | Assign Engineers | ✅ Complete | `POST /api/projects/:id/assign-engineer` |
 | Project Status Tracking | ✅ Complete | PLANNING, ACTIVE, ON_HOLD, COMPLETED statuses |
 | GPS Location Storage | ✅ Complete | gpsLat, gpsLng fields in schema |
-| Budget Tracking | ✅ Complete | budgetEstimate decimal field |
+| Budget Tracking | ✅ Complete | BOQ-based estimate versions + separate client budget (see README "Estimation & budgets") |
 | React Project List | ✅ Complete | ProjectListPage displays accessible projects |
 | React Project Detail | ✅ Complete | ProjectDetailPage with tabbed interface |
 | Create Project UI | ✅ Complete | Admin form in ProjectListPage |

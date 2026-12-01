@@ -154,6 +154,18 @@ Accounts (all password `password123`):
 
 ---
 
+## 13. Estimation & budgets
+
+47. As `engineer1@test.com`, open **New project**. **Expect:** no budget field. Create the project. **Expect:** the wizard opens at step 2 and the project is listed with "No estimate yet".
+48. Step 2: enter 10 marla. **Expect:** "= 2,722.5 sq ft" after autosave. Add floors, then go to step 4 and add a room with dimensions, doors and windows. **Expect:** floor area, net wall area, paint area and volume appear. Duplicate the room, then delete the copy (with confirmation).
+49. Step 5: **Generate suggested BOQ**. Edit one quantity before applying. **Expect:** the edited line is saved as *Edited*. Regenerate. **Expect:** it shows as "Your edit kept". Add a catalog material and a custom line, and edit a rate inline. **Expect:** the totals panel updates from the server.
+50. Step 7: generate the estimate. As engineer, **expect** no Finalize button. Log in as admin and finalize. **Expect:** the version shows as *Finalized*.
+51. **Material catalog**: change cement from 1,400 to 1,500. **Expect:** previous vs new price is shown, and the finalized version stays at its total. In step 7, **expect** the "Prices changed since v1 was finalized" banner. Click **Create revision with current prices**, then **Compare with v1**. **Expect:** the difference is attributed to cement (*Price change*).
+52. As the project's client, open step 8 and set the client budget. **Expect:** it appears in the history. As the engineer, **expect** step 8 to be read-only and the BOQ to be read-only for the client.
+53. **Budget dashboard**: record actual expenses until each warning appears (80% / 100% of the estimate and of the client budget, phase over its cap). **Expect:** banners, plus a toast in another open browser window without a refresh. Edit an expense. **Expect:** the original stays visible under *Show history*.
+54. Log in as `sampleclient@test.com` (after `npm run seed`). **Expect:** the sample 10 marla house with v1 finalized, a v2 draft revision (cement), a client budget and actual spend.
+55. Generate a DAILY report for a project with an estimate. **Expect:** the PDF lists the estimated budget, client budget, actual spend and remaining budget, or "no estimate yet".
+
 ## Result
 
 | Section | Steps | Result |
@@ -170,5 +182,6 @@ Accounts (all password `password123`):
 | Reports | 37–39 | |
 | Billing | 40–42 | |
 | Responsive / a11y | 43–46 | |
+| Estimation & budgets | 47–55 | |
 
 Tester: ________________  Date: ____________  Build/commit: ____________

@@ -12,6 +12,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const prisma = require('../src/utils/prisma');
 const { ensureEstimationDefaults, ensureProjectPhases } = require('../src/services/estimationSetup');
+const { createSampleResidentialProject } = require('./sampleResidentialProject');
 
 // Fixed IDs so tests can hardcode them.
 const ID = {
@@ -34,6 +35,8 @@ const ID = {
   invitedExpired: '00000000-0000-4000-8000-000000000010',
   deactivatable: '00000000-0000-4000-8000-000000000011',
   boqCement: '00000000-0000-4000-8000-000000000501',
+  sampleClient: '00000000-0000-4000-8000-000000000012',
+  sampleProject: '00000000-0000-4000-8000-000000000103',
 };
 
 const PASSWORD = 'password123';
@@ -113,6 +116,7 @@ async function main() {
       { id: ID.invitedExpired, name: 'Expired Invite Engineer', email: 'invitedexpired@test.com', passwordHash: null, role: 'ENGINEER', emailVerified: true,
         inviteTokenHash: hashToken(E2E_TOKENS.inviteExpired), inviteExpires: new Date(Date.now() - hour) },
       { id: ID.deactivatable, name: 'Deactivatable Engineer', email: 'deactivate@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
+      { id: ID.sampleClient, name: 'Sample Client (Mr. Khan)', email: 'sampleclient@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
     ],
   });
 
@@ -171,6 +175,10 @@ async function main() {
       catalogItemId: cement.id, source: 'MANUAL',
     },
   });
+
+  console.log('Creating the sample residential project (estimate, revision, actuals)...');
+  const sample = await createSampleResidentialProject(prisma, { id: ID.sampleProject, adminId: ID.admin, engineerId: ID.engineer1, clientId: ID.sampleClient });
+  console.log(`  v1 ${sample.v1Total} (finalized) -> v2 ${sample.v2Total} (draft revision), client budget ${sample.clientBudget}, ${sample.lines} BOQ lines`);
 
   console.log('Creating site updates...');
   // Explicit, distinct createdAt values. createMany() would stamp every row with
