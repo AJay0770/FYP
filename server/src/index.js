@@ -58,6 +58,7 @@ app.use('/api/projects/:id/reports', require('./routes/reports'));
 app.use('/api/projects/:id/media', require('./routes/media'));
 app.use('/api/projects/:id/budget', require('./routes/budget'));
 app.use('/api/projects/:id/prices', require('./routes/projectPrices'));
+app.use('/api/projects/:id/estimate', require('./routes/estimateInputs'));
 
 // Company-wide material catalog (prices + history).
 app.use('/api/catalog', require('./routes/catalog'));

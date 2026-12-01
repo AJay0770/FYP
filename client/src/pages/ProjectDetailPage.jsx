@@ -17,6 +17,7 @@ import ReportsPage from './ReportsPage'
 import ProjectStatusControl from '../components/ProjectStatusControl'
 import ProjectEngineers from '../components/ProjectEngineers'
 import ProjectActions from '../components/ProjectActions'
+import EstimateOverview from '../components/estimate/EstimateOverview'
 import { groupLabel, sectionMeta } from '../components/layout/navigation'
 
 /**
@@ -30,7 +31,7 @@ import { groupLabel, sectionMeta } from '../components/layout/navigation'
  * half-filled forms all carry on, and alert toasts (portalled to <body>)
  * still appear whichever section is open.
  */
-export default function ProjectDetailPage({ projectId, section = 'overview', onOpenSection, onProjectChange, onBack, onDeleted }) {
+export default function ProjectDetailPage({ projectId, section = 'overview', onOpenSection, onProjectChange, onBack, onDeleted, onOpenEstimate }) {
   const { token } = useContext(AuthContext)
   const [project, setProject] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -171,6 +172,10 @@ export default function ProjectDetailPage({ projectId, section = 'overview', onO
 
       <section hidden={!shows('updates')} aria-label="Site updates">
         <SiteUpdatesPanel projectId={projectId} />
+      </section>
+
+      <section hidden={!shows('estimate')} aria-label="Estimate and budget">
+        <EstimateOverview projectId={projectId} project={project} onOpenEstimate={onOpenEstimate} refreshKey={shows('estimate')} />
       </section>
 
       <section hidden={!shows('materials')} aria-label="Materials">

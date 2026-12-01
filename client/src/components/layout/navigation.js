@@ -10,6 +10,7 @@
 // Grouping only; `group: null` sits directly under the project heading.
 export const SECTION_GROUPS = [
   { id: 'operations', label: 'Site operations' },
+  { id: 'estimation', label: 'Estimation & budget' },
   { id: 'resources', label: 'Resources' },
   { id: 'collaboration', label: 'Collaboration' },
 ]
@@ -21,6 +22,7 @@ export const PROJECT_SECTIONS = [
   { id: 'monitoring', label: 'Live monitoring', icon: 'cctv', group: 'operations' },
   { id: 'attendance', label: 'Attendance', icon: 'user-check', group: 'operations' },
   { id: 'updates', label: 'Site updates', icon: 'clipboard-list', group: 'operations' },
+  { id: 'estimate', label: 'Estimate & budget', icon: 'calculator', group: 'estimation' },
   { id: 'materials', label: 'Materials', icon: 'package', group: 'resources' },
   { id: 'media', label: 'Media', icon: 'image', group: 'resources' },
   { id: 'chat', label: 'Chat', icon: 'message-square', group: 'collaboration' },

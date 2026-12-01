@@ -62,7 +62,7 @@ export const formatQty = (value) => {
 }
 
 /** "PLUMBING_FITTINGS" -> "Plumbing fittings" */
-export const humanize = (value) => (value || '').toLowerCase().replace(/_/g, ' ').replace(/^w/, (c) => c.toUpperCase())
+export const humanize = (value) => (value || '').toLowerCase().replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
 
 export const formatInt = (value) => {
   const n = toNumber(value)

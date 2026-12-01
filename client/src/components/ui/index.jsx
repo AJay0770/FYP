@@ -883,6 +883,36 @@ export function SegmentedControl({ options, value, onChange, label }) {
   )
 }
 
+/* ----------------------------------------------------------- Collapsible */
+
+/**
+ * A titled section that folds away. The header is a real button with
+ * aria-expanded/aria-controls; `actions` sit beside it (outside the button
+ * so they stay independently clickable).
+ */
+export function Collapsible({ title, subtitle, icon, actions, defaultOpen = true, open: controlledOpen, onToggle, children, className = '' }) {
+  const [localOpen, setLocalOpen] = useState(defaultOpen)
+  const open = controlledOpen ?? localOpen
+  const regionId = useId()
+  const toggle = () => (onToggle ? onToggle(!open) : setLocalOpen((o) => !o))
+  return (
+    <section className={cx('ds-collapsible', open && 'ds-collapsible--open', className)}>
+      <header className="ds-collapsible__header">
+        <button type="button" className="ds-collapsible__toggle" aria-expanded={open} aria-controls={regionId} onClick={toggle}>
+          <Icon name="chevron-down" size={16} className="ds-collapsible__chevron" />
+          {icon && <span className="ds-card__icon"><Icon name={icon} size={16} /></span>}
+          <span className="ds-collapsible__titles">
+            <span className="ds-collapsible__title">{title}</span>
+            {subtitle && <span className="ds-collapsible__subtitle">{subtitle}</span>}
+          </span>
+        </button>
+        {actions && <div className="ds-row ds-collapsible__actions">{actions}</div>}
+      </header>
+      <div id={regionId} className="ds-collapsible__body" hidden={!open}>{children}</div>
+    </section>
+  )
+}
+
 /* ------------------------------------------------------- Layout helpers */
 
 export function Stack({ children, className = '' }) {

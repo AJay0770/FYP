@@ -23,7 +23,9 @@ const newCamera = (n) => ({ key: `${Date.now()}-${n}`, name: '', zone: 'WORK_ARE
  * one, or a brand-new account with a password set here). Everything is sent
  * in one request so the server creates it all together or not at all.
  */
-export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
+export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wizard = false }) {
+  // In the estimate wizard this is step 1; the label says what happens next.
+  const submitLabel = wizard ? 'Create & continue' : 'Create project'
   const { user } = useContext(AuthContext)
   const today = new Date().toISOString().slice(0, 10)
 
@@ -139,9 +141,11 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
   return (
     <div className="new-project">
       <PageHeader
-        eyebrow="New project"
-        title="Create a project"
-        subtitle="Add the basics now. Materials, workers, site updates and everything else are added from the project's page."
+        eyebrow={wizard ? 'New project · Step 1 of 9' : 'New project'}
+        title={wizard ? 'Basic project information' : 'Create a project'}
+        subtitle={wizard
+          ? 'No budget here: the estimate is built from the BOQ in the next steps, and the client sets their budget afterwards. The project is saved as a draft as soon as you continue.'
+          : "Add the basics now. Materials, workers, site updates and everything else are added from the project's page."}
       />
 
       <div className="new-project__layout">
@@ -300,7 +304,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
         {/* ▼ EDIT: Cancel / Create project buttons at the bottom - shown on small screens; wide screens use the summary panel (styles: NewProjectPage.css) */}
         <div className="new-project__actions">
           <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-          <Button type="submit" size="lg" icon="plus" loading={saving} disabled={!canSubmit}>Create project</Button>
+          <Button type="submit" size="lg" icon="plus" loading={saving} disabled={!canSubmit}>{submitLabel}</Button>
         </div>
       </form>
 
@@ -345,7 +349,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
           </div>
 
           <div className="new-project__summary-actions">
-            <Button type="submit" form="new-project-form" icon="plus" fullWidth loading={saving} disabled={!canSubmit}>Create project</Button>
+            <Button type="submit" form="new-project-form" icon="plus" fullWidth loading={saving} disabled={!canSubmit}>{submitLabel}</Button>
             <Button variant="ghost" fullWidth onClick={onCancel}>Cancel</Button>
           </div>
         </div>

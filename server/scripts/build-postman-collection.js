@@ -804,6 +804,63 @@ const catalogItems = [
 folders.push({ name: '14 Catalog & prices', item: catalogItems });
 
 // ---------------------------------------------------------------------------
+// Estimate wizard inputs: land, building, floors, rooms, walls, structure
+// ---------------------------------------------------------------------------
+const inputItems = [];
+READ_SCOPE.forEach(([tok, code, label]) => {
+  inputItems.push(test(`Estimate inputs as ${label}`, 'GET', '/projects/{{project1}}/estimate/inputs', { auth: tok, expect: code }));
+});
+inputItems.push(
+  test('Inputs include the three phases with tasks', 'GET', '/projects/{{project1}}/estimate/inputs', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("phases + tasks, editable", function () { const b = pm.response.json(); pm.expect(b.phases.map(function (p) { return p.type; })).to.eql(["ARCHITECTURE_PLANNING","GREY_STRUCTURE","FINISHING"]); pm.expect(b.phases[1].tasks.length).to.be.above(3); pm.expect(b.capabilities.editEstimate).to.equal(true); pm.expect(b.capabilities.setClientBudget).to.equal(false); });'] }),
+  test('Save land as CLIENT', 'PUT', '/projects/{{project1}}/estimate/land', { auth: 'client1Token', body: { plotAreaInput: 10 }, expect: 403 }),
+  test('Save land invalid number', 'PUT', '/projects/{{project1}}/estimate/land', { auth: 'engineer1Token', body: { plotAreaInput: 'ten' }, expect: 400 }),
+  test('Save land negative', 'PUT', '/projects/{{project1}}/estimate/land', { auth: 'engineer1Token', body: { coveredAreaSqft: -1 }, expect: 400 }),
+  test('Save land bad unit', 'PUT', '/projects/{{project1}}/estimate/land', { auth: 'engineer1Token', body: { plotAreaUnit: 'ACRE' }, expect: 400 }),
+  test('Save land: 10 marla', 'PUT', '/projects/{{project1}}/estimate/land', { auth: 'engineer1Token', body: { plotAreaInput: 10, plotAreaUnit: 'MARLA', numberOfFloors: 2, coveredAreaSqft: 2200, hasBasement: false }, expect: 200,
+    extra: ['pm.test("canonical sq ft from the marla rule", function () { pm.expect(Number(pm.response.json().plotAreaSqft)).to.equal(2722.5); });'] }),
+  test('Save land partial update keeps other fields', 'PUT', '/projects/{{project1}}/estimate/land', { auth: 'engineer1Token', body: { plotAreaUnit: 'KANAL', plotAreaInput: 1 }, expect: 200,
+    extra: ['pm.test("1 kanal = 5445 sq ft, floors kept", function () { const l = pm.response.json(); pm.expect(Number(l.plotAreaSqft)).to.equal(5445); pm.expect(l.numberOfFloors).to.equal(2); });'] }),
+  test('Project moved to DRAFT estimation', 'GET', '/projects/{{project1}}/estimate/inputs', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("DRAFT", function () { pm.expect(pm.response.json().project.estimationStatus).to.equal("DRAFT"); });'] }),
+  test('Save building counts and custom spaces', 'PUT', '/projects/{{project1}}/estimate/building', { auth: 'engineer1Token', body: { buildingType: 'RESIDENTIAL_HOUSE', scope: 'COMPLETE', bedrooms: 4, bathrooms: 5, customSpaces: [{ name: 'Prayer room', quantity: 1 }] }, expect: 200 }),
+  test('Save building bad count', 'PUT', '/projects/{{project1}}/estimate/building', { auth: 'engineer1Token', body: { bedrooms: 2.5 }, expect: 400 }),
+  test('Save building bad custom space', 'PUT', '/projects/{{project1}}/estimate/building', { auth: 'engineer1Token', body: { customSpaces: [{ name: '', quantity: 1 }] }, expect: 400 }),
+  test('Add ground floor', 'POST', '/projects/{{project1}}/estimate/floors', { auth: 'engineer1Token', body: { name: 'Ground floor', level: 0, areaSqft: 1100 }, expect: 201,
+    extra: ['pm.collectionVariables.set("floorId", pm.response.json().id);'] }),
+  test('Add duplicate floor level', 'POST', '/projects/{{project1}}/estimate/floors', { auth: 'engineer1Token', body: { name: 'Again', level: 0 }, expect: 409 }),
+  test('Add room as CLIENT', 'POST', '/projects/{{project1}}/estimate/rooms', { auth: 'client1Token', body: { name: 'X' }, expect: 403 }),
+  test('Add room missing name', 'POST', '/projects/{{project1}}/estimate/rooms', { auth: 'engineer1Token', body: { lengthFt: 10 }, expect: 400 }),
+  test('Add room with floor from another project', 'POST', '/projects/{{project1}}/estimate/rooms', { auth: 'adminToken', body: { name: 'X', floorId: '00000000-0000-4000-8000-999999999999' }, expect: 400 }),
+  test('Add room with dimensions', 'POST', '/projects/{{project1}}/estimate/rooms', { auth: 'engineer1Token', body: { name: 'Master bedroom', type: 'BEDROOM', floorId: '{{floorId}}', lengthFt: 12, widthFt: 10, heightFt: 10, doorCount: 1, doorWidthFt: 3, doorHeightFt: 7, windowCount: 2, windowWidthFt: 4, windowHeightFt: 4 }, expect: 201,
+    extra: ['pm.test("metrics computed on the server", function () { const m = pm.response.json().metrics; pm.expect(Number(m.floorArea)).to.equal(120); pm.expect(Number(m.netWallArea)).to.equal(387); pm.expect(Number(m.paintArea)).to.equal(507); pm.expect(Number(m.volume)).to.equal(1200); });',
+      'pm.collectionVariables.set("roomId", pm.response.json().id);'] }),
+  test('Add room with only a name (partial info)', 'POST', '/projects/{{project1}}/estimate/rooms', { auth: 'engineer1Token', body: { name: 'Store' }, expect: 201,
+    extra: ['pm.test("metrics are null, not zero", function () { pm.expect(pm.response.json().metrics.floorArea).to.equal(null); });'] }),
+  test('Update room dimension', 'PATCH', '/projects/{{project1}}/estimate/rooms/{{roomId}}', { auth: 'engineer1Token', body: { lengthFt: 14 }, expect: 200,
+    extra: ['pm.test("recomputed", function () { pm.expect(Number(pm.response.json().metrics.floorArea)).to.equal(140); });'] }),
+  test('Update room invalid', 'PATCH', '/projects/{{project1}}/estimate/rooms/{{roomId}}', { auth: 'engineer1Token', body: { doorCount: -1 }, expect: 400 }),
+  test('Update room via another project', 'PATCH', '/projects/{{project2}}/estimate/rooms/{{roomId}}', { auth: 'adminToken', body: { lengthFt: 1 }, expect: 404 }),
+  test('Update room as unassigned ENGINEER', 'PATCH', '/projects/{{project1}}/estimate/rooms/{{roomId}}', { auth: 'engineer2Token', body: { lengthFt: 1 }, expect: 404 }),
+  test('Duplicate room', 'POST', '/projects/{{project1}}/estimate/rooms/{{roomId}}/duplicate', { auth: 'engineer1Token', expect: 201,
+    extra: ['pm.test("copy keeps dimensions", function () { const r = pm.response.json(); pm.expect(r.name).to.include("(copy)"); pm.expect(Number(r.metrics.floorArea)).to.equal(140); });', 'pm.collectionVariables.set("roomCopyId", pm.response.json().id);'] }),
+  test('Delete duplicated room', 'DELETE', '/projects/{{project1}}/estimate/rooms/{{roomCopyId}}', { auth: 'engineer1Token', expect: 204 }),
+  test('Delete room again', 'DELETE', '/projects/{{project1}}/estimate/rooms/{{roomCopyId}}', { auth: 'engineer1Token', expect: 404 }),
+  test('Add wall missing dimensions', 'POST', '/projects/{{project1}}/estimate/walls', { auth: 'engineer1Token', body: { name: 'W' }, expect: 400 }),
+  test('Add wall zero thickness', 'POST', '/projects/{{project1}}/estimate/walls', { auth: 'engineer1Token', body: { name: 'W', lengthFt: 10, heightFt: 10, thicknessIn: 0 }, expect: 400 }),
+  test('Add external wall', 'POST', '/projects/{{project1}}/estimate/walls', { auth: 'engineer1Token', body: { name: 'North wall', kind: 'EXTERNAL', lengthFt: 20, heightFt: 10, thicknessIn: 9, openingsAreaSqft: 21 }, expect: 201,
+    extra: ['pm.test("area, deduction, volume", function () { const m = pm.response.json().metrics; pm.expect(Number(m.grossArea)).to.equal(200); pm.expect(Number(m.netArea)).to.equal(179); pm.expect(Number(m.volume)).to.equal(134.25); });'] }),
+  test('Add structure bad type', 'POST', '/projects/{{project1}}/estimate/structure', { auth: 'engineer1Token', body: { type: 'TOWER', name: 'X' }, expect: 400 }),
+  test('Add columns', 'POST', '/projects/{{project1}}/estimate/structure', { auth: 'engineer1Token', body: { type: 'COLUMN', name: 'Columns C1', count: 12, lengthFt: 1, widthFt: 1.5, depthFt: 10 }, expect: 201,
+    extra: ['pm.test("volume = count x L x W x D", function () { pm.expect(Number(pm.response.json().volumeCft)).to.equal(180); });'] }),
+  test('Settings: wizard step', 'PATCH', '/projects/{{project1}}/estimate/settings', { auth: 'engineer1Token', body: { wizardStep: 4 }, expect: 200 }),
+  test('Settings: bad step', 'PATCH', '/projects/{{project1}}/estimate/settings', { auth: 'engineer1Token', body: { wizardStep: 12 }, expect: 400 }),
+  test('Settings: contingency as CLIENT', 'PATCH', '/projects/{{project1}}/estimate/settings', { auth: 'client1Token', body: { contingencyPct: 10 }, expect: 403 }),
+  test('Settings: contingency over 100', 'PATCH', '/projects/{{project1}}/estimate/settings', { auth: 'engineer1Token', body: { contingencyPct: 120 }, expect: 400 }),
+);
+folders.push({ name: '15 Estimate inputs', item: inputItems });
+
+// ---------------------------------------------------------------------------
 // Health
 // ---------------------------------------------------------------------------
 folders.push({

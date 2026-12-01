@@ -10,7 +10,7 @@ import AcceptInvitePage from './pages/AcceptInvitePage'
 import ProjectListPage from './pages/ProjectListPage'
 import DashboardPage from './pages/DashboardPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
-import NewProjectPage from './pages/NewProjectPage'
+import EstimateWizard from './pages/EstimateWizard'
 import BillingPage from './pages/BillingPage'
 import TeamPage from './pages/TeamPage'
 import CatalogPage from './pages/CatalogPage'
@@ -45,6 +45,8 @@ function viewFromPath(path) {
   if (entry) return { view: entry[0], projectId: null }
   const m = path.match(/^\/app\/projects\/([0-9a-f-]{36})$/i)
   if (m) return { view: 'detail', projectId: m[1] }
+  const w = path.match(/^\/app\/projects\/([0-9a-f-]{36})\/estimate$/i)
+  if (w) return { view: 'estimate', projectId: w[1] }
   return null
 }
 
@@ -175,6 +177,11 @@ function AppContent() {
     dashboard: [{ label: 'Dashboard' }],
     list: [{ label: 'Projects' }],
     create: [{ label: 'Projects', onClick: handleBackToList }, { label: 'New project' }],
+    estimate: [
+      { label: 'Projects', onClick: handleBackToList },
+      { label: projectName, onClick: () => handleSelectProject(selectedProjectId) },
+      { label: 'Estimate wizard' },
+    ],
     detail: [
       { label: 'Projects', onClick: handleBackToList },
       ...(section === 'overview'
@@ -219,10 +226,22 @@ function AppContent() {
           <ProjectListPage onSelectProject={handleSelectProject} onCreateProject={() => setView('create')} />
         )}
         {view === 'create' && (
-          <NewProjectPage
-            onCancel={handleBackToList}
-            onCreated={(project) => handleSelectProject(project.id)}
+          <EstimateWizard
+            onExit={handleBackToList}
+            onProjectCreated={(project) => {
+              setCurrentProject(project)
+              navigate(`/app/projects/${project.id}/estimate?step=2`)
+            }}
             onOpenBilling={() => setView('billing')}
+          />
+        )}
+        {view === 'estimate' && (
+          <EstimateWizard
+            key={selectedProjectId}
+            projectId={selectedProjectId}
+            step={Number(query.get('step')) || 1}
+            onStepChange={(n) => navigate(`/app/projects/${selectedProjectId}/estimate?step=${n}`, { replace: true })}
+            onExit={() => handleSelectProject(selectedProjectId, 'estimate')}
           />
         )}
         {view === 'detail' && (
@@ -235,6 +254,7 @@ function AppContent() {
             onOpenSection={setSection}
             onProjectChange={setCurrentProject}
             onBack={handleBackToList}
+            onOpenEstimate={(step) => navigate(`/app/projects/${selectedProjectId}/estimate?step=${step || 1}`)}
           />
         )}
         {view === 'billing' && <RoleRoute allowedRoles={['ADMIN']} onBack={goDashboard}><BillingPage /></RoleRoute>}
