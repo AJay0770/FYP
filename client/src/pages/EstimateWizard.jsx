@@ -7,6 +7,8 @@ import StepStructure from '../components/estimate/StepStructure'
 import StepRooms from '../components/estimate/StepRooms'
 import StepBoq from '../components/estimate/StepBoq'
 import StepCosts from '../components/estimate/StepCosts'
+import StepEstimate from '../components/estimate/StepEstimate'
+import { StepClientBudget, StepSummary } from '../components/estimate/StepBudget'
 import { AutosaveProvider, useAutosaveRegistry, useEstimateInputs } from '../components/estimate/useEstimate'
 import { SaveStatus } from '../components/estimate/fields'
 import { formatDate, humanize } from '../utils/format'
@@ -47,11 +49,6 @@ function StepBasics({ project, onQuickEstimate, onUpdated, canEdit }) {
       )}
     </div>
   )
-}
-
-/** Placeholder for steps delivered by later milestones of this feature. */
-function PendingStep({ title }) {
-  return <Card title={title} icon="calculator"><p className="ds-muted">This step is being built.</p></Card>
 }
 
 function stepDone(n, data) {
@@ -104,7 +101,10 @@ function Wizard({ projectId, step, onStepChange, onExit, onProjectChange }) {
     4: <StepRooms est={est} canEdit={canEdit} />,
     5: <StepBoq projectId={projectId} saveSettings={est.saveSettings} />,
     6: <StepCosts projectId={projectId} />,
-  }[step] || <PendingStep title={current.title} />
+    7: <StepEstimate projectId={projectId} saveSettings={est.saveSettings} onChanged={est.reload} />,
+    8: <StepClientBudget projectId={projectId} />,
+    9: <StepSummary projectId={projectId} onOpenDashboard={onExit} />,
+  }[step]
 
   return (
     <div className="est-wizard">

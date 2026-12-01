@@ -944,6 +944,57 @@ boqItems.push(
 folders.push({ name: '16 BOQ & costs', item: boqItems });
 
 // ---------------------------------------------------------------------------
+// Estimate versions: generate, finalize, revisions, diffs; two budgets
+// ---------------------------------------------------------------------------
+const versionItems = [];
+READ_SCOPE.forEach(([tok, code, label]) => {
+  versionItems.push(test(`Versions as ${label}`, 'GET', '/projects/{{project1}}/versions', { auth: tok, expect: code }));
+});
+versionItems.push(
+  test('Generate estimate as CLIENT', 'POST', '/projects/{{project1}}/versions/generate', { auth: 'client1Token', body: {}, expect: 403 }),
+  test('Generate estimate on an empty project', 'POST', '/projects/{{project2}}/versions/generate', { auth: 'adminToken', body: {}, expect: 400 }),
+  test('Generate draft v1 as ENGINEER', 'POST', '/projects/{{project1}}/versions/generate', { auth: 'engineer1Token', body: {}, expect: 201,
+    extra: ['pm.test("draft v1", function () { const v = pm.response.json(); pm.expect(v.status).to.equal("DRAFT"); pm.expect(v.versionNumber).to.equal(1); pm.expect(Number(v.estimatedTotal)).to.be.above(0); });', 'pm.collectionVariables.set("v1", pm.response.json().id); pm.collectionVariables.set("v1Total", pm.response.json().estimatedTotal);'] }),
+  test('Regenerate refreshes the same draft', 'POST', '/projects/{{project1}}/versions/generate', { auth: 'engineer1Token', body: {}, expect: 201,
+    extra: ['pm.test("still v1", function () { pm.expect(pm.response.json().id).to.equal(pm.collectionVariables.get("v1")); });'] }),
+  test('Draft total equals the working total', 'GET', '/projects/{{project1}}/versions', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("same figure from one engine", function () { const b = pm.response.json(); const d = b.versions.find(function (v) { return v.status === "DRAFT"; }); pm.expect(Number(d.estimatedTotal)).to.equal(Number(b.working.grandTotal)); pm.expect(b.capabilities.finalizeEstimate).to.equal(false); });'] }),
+  test('Finalize as ENGINEER (admin only)', 'POST', '/projects/{{project1}}/versions/{{v1}}/finalize', { auth: 'engineer1Token', expect: 403 }),
+  test('Finalize as CLIENT', 'POST', '/projects/{{project1}}/versions/{{v1}}/finalize', { auth: 'client1Token', expect: 403 }),
+  test('Finalize v1 as ADMIN', 'POST', '/projects/{{project1}}/versions/{{v1}}/finalize', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("finalized", function () { const v = pm.response.json(); pm.expect(v.status).to.equal("FINALIZED"); pm.expect(v.finalizedAt).to.be.a("string"); pm.collectionVariables.set("v1Total", v.estimatedTotal); });'] }),
+  test('Finalize v1 again', 'POST', '/projects/{{project1}}/versions/{{v1}}/finalize', { auth: 'adminToken', expect: 409 }),
+  test('Discard a finalized version', 'DELETE', '/projects/{{project1}}/versions/{{v1}}', { auth: 'adminToken', expect: 409 }),
+  test('Budget overview uses the finalized estimate', 'GET', '/projects/{{project1}}/budget', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("estimate vs client budget, never synced", function () { const b = pm.response.json(); pm.expect(b.estimateIsDraft).to.equal(false); pm.expect(Number(b.estimatedTotal)).to.equal(Number(pm.collectionVariables.get("v1Total"))); pm.expect(Number(b.clientBudget)).to.equal(500000); pm.expect(Number(b.difference)).to.equal(500000 - Number(b.estimatedTotal)); pm.expect(Number(b.potentialOverBudget)).to.equal(Math.max(0, Number(b.estimatedTotal) - 500000)); });'] }),
+  test('Project shows FINALIZED estimation', 'GET', '/projects/{{project1}}', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("estimatedBudget from v1", function () { const p = pm.response.json(); pm.expect(p.estimationStatus).to.equal("FINALIZED"); pm.expect(Number(p.estimatedBudget)).to.equal(Number(pm.collectionVariables.get("v1Total"))); pm.expect(p.estimatedBudgetIsDraft).to.equal(false); });'] }),
+  test('A revision needs a reason', 'POST', '/projects/{{project1}}/versions/generate', { auth: 'engineer1Token', body: {}, expect: 400 }),
+  // Cement price change: finalized v1 must stay untouched.
+  test('Change cement price 1450 -> 1500', 'PUT', '/catalog/{{cementId}}/price', { auth: 'adminToken', body: { price: 1500, reason: 'Market increase' }, expect: 200,
+    extra: ['pm.test("finalized impact reported, no draft touched", function () { const p = pm.response.json().projects.find(function (x) { return x.projectId === pm.variables.get("project1"); }); pm.expect(p.draft).to.equal(null); pm.expect(Number(p.finalizedImpact.finalizedTotal)).to.equal(Number(pm.collectionVariables.get("v1Total"))); pm.expect(Number(p.finalizedImpact.delta)).to.be.above(0); });'] }),
+  test('Finalized v1 is unchanged after the price change', 'GET', '/projects/{{project1}}/versions/{{v1}}', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("same total, old cement rate in snapshot", function () { const v = pm.response.json(); pm.expect(v.estimatedTotal).to.equal(pm.collectionVariables.get("v1Total")); const cement = v.snapshot.items.find(function (i) { return i.id === pm.variables.get("boqCement"); }); pm.expect(Number(cement.rate)).to.equal(1450); });'] }),
+  test('Price impact banner data', 'GET', '/projects/{{project1}}/prices/impact', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("cement lines listed as changed", function () { const i = pm.response.json().impact; pm.expect(i.versionNumber).to.equal(1); pm.expect(i.changedItems.length).to.be.at.least(2); pm.expect(Number(i.changedItems[0].currentRate)).to.equal(1500); });'] }),
+  test('Create revision with current prices', 'POST', '/projects/{{project1}}/versions/revision-current-prices', { auth: 'engineer1Token', expect: 201,
+    extra: ['pm.test("draft v2 with a reason", function () { const v = pm.response.json(); pm.expect(v.versionNumber).to.equal(2); pm.expect(v.status).to.equal("DRAFT"); pm.expect(v.reason).to.include("current material prices"); pm.expect(Number(v.estimatedTotal)).to.be.above(Number(pm.collectionVariables.get("v1Total"))); });', 'pm.collectionVariables.set("v2", pm.response.json().id);'] }),
+  test('Diff v1 -> v2 shows the cause', 'GET', '/projects/{{project1}}/versions/diff?from={{v1}}&to={{v2}}', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("difference driven by cement price", function () { const d = pm.response.json(); pm.expect(Number(d.difference)).to.be.above(0); pm.expect(d.categories[0].category).to.equal("CEMENT"); const top = d.items[0]; pm.expect(top.cause).to.equal("RATE"); pm.expect(Number(top.previousRate)).to.equal(1450); pm.expect(Number(top.revisedRate)).to.equal(1500); });'] }),
+  test('Finalize v2 supersedes v1', 'POST', '/projects/{{project1}}/versions/{{v2}}/finalize', { auth: 'adminToken', expect: 200 }),
+  test('Version timeline', 'GET', '/projects/{{project1}}/versions', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("v2 finalized, v1 superseded, authors named", function () { const vs = pm.response.json().versions; pm.expect(vs[0].status).to.equal("FINALIZED"); pm.expect(vs[1].status).to.equal("SUPERSEDED"); pm.expect(vs[0].createdBy).to.equal("Engineer One"); pm.expect(vs[0].finalizedBy).to.equal("Admin User"); pm.expect(pm.response.json().priceImpact.delta).to.equal("0"); });'] }),
+  test('Superseded v1 still unchanged', 'GET', '/projects/{{project1}}/versions/{{v1}}', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("v1 total frozen", function () { pm.expect(pm.response.json().estimatedTotal).to.equal(pm.collectionVariables.get("v1Total")); });'] }),
+  test('Start revision v3', 'POST', '/projects/{{project1}}/versions/generate', { auth: 'engineer1Token', body: { reason: 'Trying an option' }, expect: 201,
+    extra: ['pm.collectionVariables.set("v3", pm.response.json().id);'] }),
+  test('Discard draft v3 as CLIENT', 'DELETE', '/projects/{{project1}}/versions/{{v3}}', { auth: 'client1Token', expect: 403 }),
+  test('Discard draft v3', 'DELETE', '/projects/{{project1}}/versions/{{v3}}', { auth: 'engineer1Token', expect: 204 }),
+  test('Version from another project', 'GET', '/projects/{{project2}}/versions/{{v1}}', { auth: 'adminToken', expect: 404 }),
+);
+folders.push({ name: '17 Estimate versions', item: versionItems });
+
+// ---------------------------------------------------------------------------
 // Health
 // ---------------------------------------------------------------------------
 folders.push({
