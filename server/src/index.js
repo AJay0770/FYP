@@ -56,6 +56,7 @@ app.use('/api/projects/:id/attendance', require('./routes/attendance'));
 app.use('/api/projects/:id/analytics', require('./routes/analytics'));
 app.use('/api/projects/:id/reports', require('./routes/reports'));
 app.use('/api/projects/:id/media', require('./routes/media'));
+app.use('/api/projects/:id/budget', require('./routes/budget'));
 
 // Camera streaming/recording are addressed by camera id, not nested under project.
 app.use('/api/cameras', require('./routes/cameraStream'));

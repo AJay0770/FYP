@@ -6,7 +6,7 @@ import {
 } from '../components/ui'
 import { PASSWORD_HINT, isPasswordValid, passwordProblem } from '../utils/password'
 import { sourceHint } from '../components/useCameraDevice'
-import { formatDate, formatPKR } from '../utils/format'
+import { formatDate } from '../utils/format'
 import './NewProjectPage.css'
 
 const ZONES = [
@@ -27,7 +27,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
   const { user } = useContext(AuthContext)
   const today = new Date().toISOString().slice(0, 10)
 
-  const [details, setDetails] = useState({ name: '', address: '', startDate: today, expectedCompletionDate: '', budgetEstimate: '' })
+  const [details, setDetails] = useState({ name: '', address: '', startDate: today, expectedCompletionDate: '' })
   const [cameras, setCameras] = useState([newCamera(0)])
   const [clientMode, setClientMode] = useState('existing')
   const [clientId, setClientId] = useState('')
@@ -90,7 +90,6 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
     try {
       const body = {
         ...details,
-        budgetEstimate: Number(details.budgetEstimate),
         cameras: cameras
           .filter((c) => c.name.trim())
           .map((c) => ({ name: c.name.trim(), zone: c.zone, source: c.source.trim() || '0' })),
@@ -115,7 +114,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
   // Engineers are optional for an admin (assignable later), but a new engineer
   // account must be complete.
   const engineerReady = !isAdmin || engineerMode === 'existing' || (newEngineer.name.trim() && newEngineer.email.trim() && isPasswordValid(newEngineer.password))
-  const canSubmit = details.name.trim() && details.address.trim() && details.expectedCompletionDate && details.budgetEstimate !== '' && clientReady && engineerReady && !unnamedCameras
+  const canSubmit = details.name.trim() && details.address.trim() && details.expectedCompletionDate && clientReady && engineerReady && !unnamedCameras
 
   // Summary panel: a read-out of the form above plus the same conditions
   // canSubmit uses, so the user can see what is still missing.
@@ -131,7 +130,6 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
     { label: 'Project name', done: Boolean(details.name.trim()) },
     { label: 'Address', done: Boolean(details.address.trim()) },
     { label: 'Expected completion date', done: Boolean(details.expectedCompletionDate) },
-    { label: 'Budget', done: details.budgetEstimate !== '' },
     { label: 'Every camera named', done: !unnamedCameras },
     { label: clientMode === 'existing' ? 'Client selected' : 'New client details', done: Boolean(clientReady) },
     ...(isAdmin && engineerMode === 'new' ? [{ label: 'New engineer details', done: Boolean(engineerReady) }] : []),
@@ -152,10 +150,9 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
         <Card title="Project details" icon="building-2" className="ds-enter" style={{ '--i': 0 }}>
           <Input label="Project name" required value={details.name} onChange={setDetail('name')} placeholder="e.g. Riverside Tower Phase 2" maxLength={120} />
           <Input label="Address" required icon="map-pin" value={details.address} onChange={setDetail('address')} placeholder="Street, area, city" />
-          <Grid columns={3}>
+          <Grid columns={2}>
             <Input label="Start date" type="date" required value={details.startDate} onChange={setDetail('startDate')} />
             <Input label="Expected completion" type="date" required min={details.startDate} value={details.expectedCompletionDate} onChange={setDetail('expectedCompletionDate')} />
-            <Input label="Budget (PKR)" type="number" required min="0" step="1000" value={details.budgetEstimate} onChange={setDetail('budgetEstimate')} placeholder="e.g. 2500000" />
           </Grid>
         </Card>
 
@@ -327,7 +324,6 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
               <dt>Schedule</dt>
               <dd>{formatDate(details.startDate)} – {details.expectedCompletionDate ? formatDate(details.expectedCompletionDate) : <span className="ds-muted">completion not set</span>}</dd>
             </div>
-            <div><dt>Budget</dt><dd className="ds-num">{details.budgetEstimate !== '' ? formatPKR(details.budgetEstimate) : <span className="ds-muted">Not set</span>}</dd></div>
             <div><dt>Cameras</dt><dd>{namedCameras ? `${namedCameras} named` : <span className="ds-muted">None (add later if you like)</span>}</dd></div>
             <div><dt>Client</dt><dd>{clientSummary || <span className="ds-muted">Not chosen</span>}</dd></div>
             {isAdmin && <div><dt>Engineers</dt><dd>{engineerSummary || <span className="ds-muted">Not complete</span>}</dd></div>}

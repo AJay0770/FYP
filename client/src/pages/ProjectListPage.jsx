@@ -5,7 +5,7 @@ import {
   Badge, Button, EmptyState, ErrorState, Icon, PageHeader, ProgressBar, SegmentedControl, Skeleton, Table, statusVariant,
 } from '../components/ui'
 import { projectCover, scheduleProgress } from '../utils/projectMedia'
-import { describeDaysLeft, daysUntil, formatDate, formatInt, formatPKR, statusLabel } from '../utils/format'
+import { describeDaysLeft, daysUntil, estimateText, formatDate, formatInt, formatPKR, statusLabel } from '../utils/format'
 import './ProjectListPage.css'
 
 const STATUSES = ['ACTIVE', 'PLANNING', 'ON_HOLD', 'COMPLETED']
@@ -59,8 +59,12 @@ function ProjectCard({ project, onOpen, index }) {
 
         <dl className="project-card__facts">
           <div>
-            <dt>Budget</dt>
-            <dd className="ds-num">{formatPKR(project.budgetEstimate)}</dd>
+            <dt>Estimate</dt>
+            <dd className={project.estimatedBudget == null ? 'ds-muted' : 'ds-num'}>{estimateText(project)}</dd>
+          </div>
+          <div>
+            <dt>Client budget</dt>
+            <dd className="ds-num">{formatPKR(project.clientBudget)}</dd>
           </div>
           <div>
             <dt>Planned completion</dt>
@@ -193,7 +197,8 @@ export default function ProjectListPage({ onSelectProject, onCreateProject }) {
         </span>
       ),
     },
-    { key: 'budget', header: 'Budget (PKR)', align: 'right', render: (p) => <span className="ds-num">{formatPKR(p.budgetEstimate)}</span> },
+    { key: 'estimate', header: 'Estimate', align: 'right', render: (p) => <span className={p.estimatedBudget == null ? 'ds-muted' : 'ds-num'}>{estimateText(p)}</span> },
+    { key: 'budget', header: 'Client budget', align: 'right', render: (p) => <span className="ds-num">{formatPKR(p.clientBudget)}</span> },
     { key: 'cameras', header: 'Cameras', align: 'right', render: (p) => formatInt(p._count?.cameras ?? 0) },
     { key: 'workers', header: 'Workers', align: 'right', render: (p) => formatInt(p._count?.workers ?? 0) },
     { key: 'engineers', header: 'Engineers', align: 'right', render: (p) => formatInt(p.engineers?.length || 0) },

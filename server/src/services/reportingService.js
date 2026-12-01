@@ -1,4 +1,5 @@
 const prisma = require('../utils/prisma');
+const { budgetOverview } = require('./estimationService');
 
 /**
  * Single source of truth for project aggregations.
@@ -10,7 +11,7 @@ const prisma = require('../utils/prisma');
 async function getProjectSummary(projectId, { startDate, endDate } = {}) {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { id: true, name: true, status: true, address: true, budgetEstimate: true },
+    select: { id: true, name: true, status: true, address: true, clientBudget: true, estimationStatus: true },
   });
 
   if (!project) return null;
@@ -30,6 +31,7 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
     violationsByType,
     violationsByCamera,
     materialSummary,
+    budget,
   ] = await Promise.all([
     prisma.siteUpdate.count({ where: { projectId, createdAt: dateFilter } }),
 
@@ -77,6 +79,10 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
       GROUP BY name
       ORDER BY name
     `,
+
+    // Whole-project budget figures (not limited to the date window): the
+    // estimate and client budget are project totals, and so is spend to date.
+    budgetOverview(projectId),
   ]);
 
   // Resolve camera names for the per-camera violation breakdown.
@@ -122,6 +128,8 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
       items: materialSummary,
       discrepancyCount: materialSummary.filter((m) => m.discrepancy).length,
     },
+
+    budget,
   };
 }
 

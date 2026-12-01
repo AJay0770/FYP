@@ -69,4 +69,12 @@ export function describeDaysLeft(days) {
   return `${INT.format(late)} day${late === 1 ? '' : 's'} past planned completion`
 }
 
+/**
+ * The system-calculated estimated budget for a project card/table: the
+ * finalized estimate, else the draft (marked), else "No estimate yet". The
+ * client-assigned budget is shown separately (project.clientBudget).
+ */
+export const estimateText = (project) =>
+  project?.estimatedBudget == null ? 'No estimate yet' : `${formatPKR(project.estimatedBudget)}${project.estimatedBudgetIsDraft ? ' (draft)' : ''}`
+
 export const statusLabel = (status) => (status || '').replace('_', ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())

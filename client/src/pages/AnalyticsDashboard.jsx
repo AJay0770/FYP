@@ -74,7 +74,8 @@ export default function AnalyticsDashboard({ projectId, project }) {
   const progress = project ? scheduleProgress(project.startDate, project.expectedCompletionDate) : null
   const daysLeft = project ? daysUntil(project.expectedCompletionDate) : null
   const overdue = daysLeft !== null && daysLeft < 0 && project?.status !== 'COMPLETED'
-  const budget = summary.project?.budgetEstimate ?? project?.budgetEstimate
+  // Two separate budgets, never synced: the system estimate and the client's.
+  const budget = summary.budget || {}
 
   return (
     <div className="project-dashboard">
@@ -123,9 +124,26 @@ export default function AnalyticsDashboard({ projectId, project }) {
             <SummaryRow icon="activity" label="Status">
               {project ? <Badge variant={statusVariant(project.status)} dot>{statusLabel(project.status)}</Badge> : '—'}
             </SummaryRow>
-            <SummaryRow icon="credit-card" label="Budget estimate">
-              <span className="ds-num summary-money">{formatPKR(budget)}</span>
+            <SummaryRow icon="calculator" label="Estimated budget">
+              {budget.hasEstimate ? (
+                <span className="ds-num summary-money">
+                  {formatPKR(budget.estimatedTotal)}{budget.estimateIsDraft && <span className="ds-caption"> (draft)</span>}
+                </span>
+              ) : (
+                <span className="ds-muted">No estimate yet</span>
+              )}
             </SummaryRow>
+            <SummaryRow icon="banknote" label="Client budget">
+              {budget.clientBudget != null ? <span className="ds-num summary-money">{formatPKR(budget.clientBudget)}</span> : <span className="ds-muted">Not set</span>}
+            </SummaryRow>
+            <SummaryRow icon="receipt" label="Actual spend">
+              <span className="ds-num">{formatPKR(budget.actualTotal)}</span>
+            </SummaryRow>
+            {budget.remaining != null && (
+              <SummaryRow icon="wallet" label="Remaining">
+                <span className={`ds-num${Number(budget.remaining) < 0 ? ' summary-overdue' : ''}`}>{formatPKR(budget.remaining)}</span>
+              </SummaryRow>
+            )}
             {project && (
               <>
                 <SummaryRow icon="calendar" label="Schedule">

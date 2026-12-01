@@ -11,6 +11,7 @@ require('dotenv').config();
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const prisma = require('../src/utils/prisma');
+const { ensureEstimationDefaults, ensureProjectPhases } = require('../src/services/estimationSetup');
 
 // Fixed IDs so tests can hardcode them.
 const ID = {
@@ -70,8 +71,11 @@ async function clearAll() {
   await prisma.siteUpdate.deleteMany();
   await prisma.projectEngineer.deleteMany();
   await prisma.subscription.deleteMany();
-  await prisma.project.deleteMany();
+  await prisma.project.deleteMany(); // cascades to every estimation table
   await prisma.user.deleteMany();
+  // Reset catalog/prices/rules to the defaults so every run starts the same.
+  // TRUNCATE (not DELETE): price history is append-only by trigger.
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE material_price_history, project_material_prices, material_catalog_items, estimation_rules CASCADE');
 }
 
 async function main() {
@@ -123,7 +127,8 @@ async function main() {
       startDate: new Date('2026-01-01'),
       expectedCompletionDate: new Date('2026-12-31'),
       status: 'ACTIVE',
-      budgetEstimate: 500000,
+      clientBudget: 500000,
+      clientBudgetEntries: { create: [{ amount: 500000, notes: 'Seeded client budget', setById: ID.admin }] },
       createdById: ID.admin,
       engineers: { create: [{ engineerId: ID.engineer1 }] },
     },
@@ -140,11 +145,17 @@ async function main() {
       startDate: new Date('2026-02-01'),
       expectedCompletionDate: new Date('2026-11-30'),
       status: 'PLANNING',
-      budgetEstimate: 750000,
+      clientBudget: 750000,
+      clientBudgetEntries: { create: [{ amount: 750000, notes: 'Seeded client budget', setById: ID.admin }] },
       createdById: ID.admin,
       engineers: { create: [{ engineerId: ID.engineer2 }] },
     },
   });
+
+  console.log('Loading estimation defaults (rules + sample catalog) and phases...');
+  await ensureEstimationDefaults(prisma);
+  await ensureProjectPhases(prisma, ID.project1);
+  await ensureProjectPhases(prisma, ID.project2);
 
   console.log('Creating site updates...');
   // Explicit, distinct createdAt values. createMany() would stamp every row with

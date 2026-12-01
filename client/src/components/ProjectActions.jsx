@@ -11,8 +11,6 @@ const formFrom = (project) => ({
   address: project.address,
   startDate: toDateInput(project.startDate),
   expectedCompletionDate: toDateInput(project.expectedCompletionDate),
-  // Prisma Decimal arrives as a string - keep it as the input's text value.
-  budgetEstimate: project.budgetEstimate == null ? '' : String(project.budgetEstimate),
 })
 
 /**
@@ -37,8 +35,10 @@ export default function ProjectActions({ project, onUpdated, onDeleted }) {
   const close = () => { if (!saving) setMode(null) }
   const setField = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }))
 
+  // Budgets aren't edited here: the client budget lives on the Budget page
+  // (with history) and the estimate comes from the BOQ.
   const canSave = form.name.trim() && form.address.trim() && form.startDate && form.expectedCompletionDate &&
-    form.budgetEstimate !== '' && form.expectedCompletionDate >= form.startDate
+    form.expectedCompletionDate >= form.startDate
 
   const save = async (e) => {
     e.preventDefault()
@@ -50,7 +50,6 @@ export default function ProjectActions({ project, onUpdated, onDeleted }) {
         address: form.address.trim(),
         startDate: form.startDate,
         expectedCompletionDate: form.expectedCompletionDate,
-        budgetEstimate: Number(form.budgetEstimate),
       })
       onUpdated(res.data)
       setMode(null)
@@ -110,7 +109,6 @@ export default function ProjectActions({ project, onUpdated, onDeleted }) {
               error={form.expectedCompletionDate && form.expectedCompletionDate < form.startDate ? 'Cannot be before the start date' : ''}
             />
           </Grid>
-          <Input label="Budget (PKR)" type="number" required min="0" step="1000" value={form.budgetEstimate} onChange={setField('budgetEstimate')} />
           {error && <p className="ds-field__error" role="alert"><Icon name="circle-alert" size={16} /> {error}</p>}
         </form>
       </Modal>

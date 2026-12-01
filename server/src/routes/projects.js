@@ -9,6 +9,8 @@ const { clientIdsForEngineer, userHasProjectAccess } = require('../utils/project
 const { classifySource, isWellFormed } = require('../utils/cameraSource');
 const { passwordProblem } = require('../utils/passwordPolicy');
 const localDevices = require('../utils/localDevices');
+const { ensureProjectPhases } = require('../services/estimationSetup');
+const { loadRules } = require('../services/estimationService');
 const { resetCamera } = require('../utils/alertCooldowns');
 
 const CAMERA_ZONES = Object.values(CameraZone);
@@ -37,13 +39,26 @@ const PROJECT_COVER_INCLUDE = {
     select: { mediaUrls: true },
   },
   _count: { select: { cameras: true, workers: true } },
+  // Headline estimate figures for cards/tables (the full estimate has its own API).
+  estimateVersions: { where: { status: { in: ['FINALIZED', 'DRAFT'] } }, select: { status: true, estimatedTotal: true, versionNumber: true } },
 };
 
-// Swaps the raw cover relations for a single coverImageUrl (or null).
-function withCover({ mediaAssets, updates, ...project }) {
+// Swaps the raw cover relations for a single coverImageUrl (or null), and the
+// estimate versions for one estimatedBudget figure: the finalized version's
+// total, else the draft's (estimatedBudgetIsDraft), else null - "no estimate
+// yet". The client-assigned budget is the separate clientBudget column.
+function withCover({ mediaAssets, updates, estimateVersions, ...project }) {
   const fromLibrary = mediaAssets?.[0]?.url;
   const fromUpdate = updates?.[0]?.mediaUrls.find((u) => IMAGE_URL_PATTERN.test(u));
-  return { ...project, coverImageUrl: fromLibrary || fromUpdate || null };
+  const finalized = estimateVersions?.find((v) => v.status === 'FINALIZED');
+  const draft = estimateVersions?.find((v) => v.status === 'DRAFT');
+  const source = finalized || draft;
+  return {
+    ...project,
+    coverImageUrl: fromLibrary || fromUpdate || null,
+    estimatedBudget: source ? source.estimatedTotal : null,
+    estimatedBudgetIsDraft: Boolean(!finalized && draft),
+  };
 }
 
 // Validates a { name, email, password } account typed into the create form.
@@ -108,7 +123,9 @@ function parseGps(body) {
 // part-way never leaves a half-made project behind.
 //
 // Body:
-//   name, address, startDate, expectedCompletionDate, budgetEstimate  (required)
+//   name, address, startDate, expectedCompletionDate                  (required)
+//   (No budget: the estimate comes from the BOQ wizard afterwards, and the
+//    client-assigned budget is set separately - see routes/budget.js.)
 //   gpsLat, gpsLng                                                    (optional)
 //   clientId  - an existing CLIENT user, or
 //   newClient - { name, email, password } to create one (always role CLIENT)
@@ -123,8 +140,8 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
 
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const address = typeof body.address === 'string' ? body.address.trim() : '';
-    if (!name || !address || !body.startDate || !body.expectedCompletionDate || body.budgetEstimate === undefined || body.budgetEstimate === '') {
-      return res.status(400).json({ error: 'name, address, startDate, expectedCompletionDate and budgetEstimate are required' });
+    if (!name || !address || !body.startDate || !body.expectedCompletionDate) {
+      return res.status(400).json({ error: 'name, address, startDate and expectedCompletionDate are required' });
     }
     if (name.length > 120) return res.status(400).json({ error: 'name must be 120 characters or fewer' });
 
@@ -135,11 +152,6 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
     }
     if (expectedCompletionDate < startDate) {
       return res.status(400).json({ error: 'expectedCompletionDate cannot be before startDate' });
-    }
-
-    const budget = Number(body.budgetEstimate);
-    if (!Number.isFinite(budget) || budget < 0) {
-      return res.status(400).json({ error: 'budgetEstimate must be a number of 0 or more' });
     }
 
     const gps = parseGps(body);
@@ -226,12 +238,17 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
       newEngineer = { name: engineerName, email, passwordHash: await bcrypt.hash(password, 12), role: 'ENGINEER', emailVerified: true };
     }
 
+    // Project-level contingency/tax start from the configured defaults.
+    const rules = await loadRules();
+    const contingencyPct = rules.get('DEFAULT_CONTINGENCY_PCT') ?? 0;
+    const taxPct = rules.get('DEFAULT_TAX_PCT') ?? 0;
+
     const project = await prisma.$transaction(async (tx) => {
       const clientId = newClient ? (await tx.user.create({ data: newClient, select: { id: true } })).id : String(body.clientId);
       if (newEngineer) {
         engineerIds.push((await tx.user.create({ data: newEngineer, select: { id: true } })).id);
       }
-      return tx.project.create({
+      const created = await tx.project.create({
         data: {
           name,
           address,
@@ -240,13 +257,17 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
           clientId,
           startDate,
           expectedCompletionDate,
-          budgetEstimate: budget,
+          contingencyPct,
+          taxPct,
           createdById: req.user.userId,
           engineers: { create: engineerIds.map((engineerId) => ({ engineerId })) },
           cameras: { create: cameras },
         },
         include: { ...PROJECT_DETAIL_INCLUDE, cameras: true },
       });
+      // The three phases (with default task templates) exist from the start.
+      await ensureProjectPhases(tx, created.id);
+      return created;
     });
 
     res.status(201).json(project);
@@ -354,8 +375,11 @@ router.get('/:id', authenticateToken, async (req, res) => {
 // changes. The client and engineer list are not edited here (engineers are
 // added via /assign-engineer).
 //
-// Body: name, address, startDate, expectedCompletionDate, budgetEstimate,
+// Body: name, address, startDate, expectedCompletionDate,
 //       gpsLat + gpsLng (both null to clear), status
+// Budgets are not edited here: the client-assigned budget has its own
+// endpoint with history (PUT /api/projects/:id/budget/client), and the
+// estimated budget only ever comes from an estimate version.
 router.put('/:id', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (req, res) => {
   try {
     const body = req.body || {};
@@ -398,12 +422,9 @@ router.put('/:id', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async 
       return res.status(400).json({ error: 'expectedCompletionDate cannot be before startDate' });
     }
 
-    if (body.budgetEstimate !== undefined) {
-      const budget = body.budgetEstimate === null || body.budgetEstimate === '' ? NaN : Number(body.budgetEstimate);
-      if (!Number.isFinite(budget) || budget < 0) {
-        return res.status(400).json({ error: 'budgetEstimate must be a number of 0 or more' });
-      }
-      data.budgetEstimate = budget;
+    // Refused rather than silently ignored, so an old client can't think it saved.
+    if (body.budgetEstimate !== undefined || body.clientBudget !== undefined) {
+      return res.status(400).json({ error: "Budgets are not edited here. Set the client budget from the project's Budget page." });
     }
 
     if (body.gpsLat !== undefined || body.gpsLng !== undefined) {

@@ -2,6 +2,7 @@ require('dotenv').config();
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { PrismaClient } = require('@prisma/client');
+const { ensureEstimationDefaults, ensureProjectPhases } = require('../src/services/estimationSetup');
 
 const prisma = new PrismaClient();
 
@@ -20,8 +21,11 @@ async function clearTables() {
   await prisma.worker.deleteMany();
   await prisma.projectEngineer.deleteMany();
   await prisma.subscription.deleteMany();
-  await prisma.project.deleteMany();
+  await prisma.project.deleteMany(); // cascades to every estimation table
   await prisma.user.deleteMany();
+  // Catalog, price history and rules aren't project-scoped. TRUNCATE (not
+  // DELETE) because price history is append-only by trigger.
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE material_price_history, project_material_prices, material_catalog_items, estimation_rules CASCADE');
 }
 
 async function main() {
@@ -62,7 +66,8 @@ async function main() {
       startDate: new Date('2026-01-01'),
       expectedCompletionDate: new Date('2026-12-31'),
       status: 'ACTIVE',
-      budgetEstimate: 500000,
+      clientBudget: 500000,
+      clientBudgetEntries: { create: [{ amount: 500000, notes: 'Seeded client budget', setById: admin.id }] },
       createdById: admin.id,
       engineers: { create: [{ engineerId: engineer1.id }] },
     },
@@ -78,11 +83,17 @@ async function main() {
       startDate: new Date('2026-02-01'),
       expectedCompletionDate: new Date('2026-11-30'),
       status: 'PLANNING',
-      budgetEstimate: 750000,
+      clientBudget: 750000,
+      clientBudgetEntries: { create: [{ amount: 750000, notes: 'Seeded client budget', setById: admin.id }] },
       createdById: admin.id,
       engineers: { create: [{ engineerId: engineer2.id }] },
     },
   });
+
+  console.log('Loading estimation defaults (rules + sample catalog) and phases...');
+  await ensureEstimationDefaults(prisma);
+  await ensureProjectPhases(prisma, project1.id);
+  await ensureProjectPhases(prisma, project2.id);
 
   const users = { admin, engineer1, engineer2, client1, client2 };
 

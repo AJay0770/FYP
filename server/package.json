@@ -14,7 +14,9 @@
     "test:e2e": "node scripts/run-e2e.js",
     "doctor": "node scripts/doctor.js",
     "storage": "node scripts/start-storage.js",
-    "seed:demo": "node scripts/seed-demo.js"
+    "seed:demo": "node scripts/seed-demo.js",
+    "test:unit": "node --test tests/unit/",
+    "seed:estimation": "node scripts/seed-estimation.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.549.0",

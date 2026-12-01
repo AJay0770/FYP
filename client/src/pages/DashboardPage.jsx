@@ -7,7 +7,7 @@ import {
 import { ChartTable, HBarChart } from '../components/charts/chartKit'
 import { scheduleProgress } from '../utils/projectMedia'
 import {
-  describeDaysLeft, daysUntil, formatDate, formatInt, formatPKR, formatPKRCompact, statusLabel, toNumber,
+  describeDaysLeft, daysUntil, estimateText, formatDate, formatInt, formatPKR, formatPKRCompact, statusLabel, toNumber,
 } from '../utils/format'
 import '../styles/dashboard.css'
 
@@ -86,17 +86,19 @@ export default function DashboardPage({ onOpenProject, onCreateProject }) {
   const stats = useMemo(() => {
     const byStatus = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0]))
     let budget = 0
+    let estimated = 0
     let cameras = 0
     let workers = 0
     projects.forEach((p) => {
       byStatus[p.status] = (byStatus[p.status] || 0) + 1
-      budget += toNumber(p.budgetEstimate) || 0
+      budget += toNumber(p.clientBudget) || 0
+      if (p.estimatedBudget != null) estimated += 1
       cameras += p._count?.cameras || 0
       workers += p._count?.workers || 0
     })
     const summaries = Object.values(activity).filter((s) => !s.error)
     const violations = summaries.reduce((sum, s) => sum + s.safety.totalViolations, 0)
-    return { byStatus, budget, cameras, workers, violations, sampled: Object.keys(activity).length }
+    return { byStatus, budget, estimated, cameras, workers, violations, sampled: Object.keys(activity).length }
   }, [projects, activity])
 
   // Real conditions in the data, each linked to where it is dealt with.
@@ -166,7 +168,8 @@ export default function DashboardPage({ onOpenProject, onCreateProject }) {
         )
       },
     },
-    { key: 'budget', header: 'Budget (PKR)', align: 'right', render: (p) => <span className="ds-num">{formatPKR(p.budgetEstimate)}</span> },
+    { key: 'estimate', header: 'Estimate', align: 'right', render: (p) => <span className={p.estimatedBudget == null ? 'ds-muted' : 'ds-num'}>{estimateText(p)}</span> },
+    { key: 'budget', header: 'Client budget', align: 'right', render: (p) => <span className="ds-num">{formatPKR(p.clientBudget)}</span> },
     { key: 'cameras', header: 'Cameras', align: 'right', render: (p) => formatInt(p._count?.cameras ?? 0) },
     { key: 'workers', header: 'Workers', align: 'right', render: (p) => formatInt(p._count?.workers ?? 0) },
   ]
@@ -215,7 +218,7 @@ export default function DashboardPage({ onOpenProject, onCreateProject }) {
               loading={loading}
               sub={`${formatInt(stats.byStatus.ACTIVE)} active · ${formatInt(stats.byStatus.PLANNING)} planning`}
             />
-            <StatCard icon="credit-card" label="Total budget" value={formatPKRCompact(stats.budget)} loading={loading} sub={`${formatPKR(stats.budget)} estimated`} />
+            <StatCard icon="credit-card" label="Client budgets" value={formatPKRCompact(stats.budget)} loading={loading} sub={`${formatInt(stats.estimated)} of ${formatInt(projects.length)} projects estimated`} />
             <StatCard icon="cctv" label="Cameras" value={stats.cameras} loading={loading} sub="Registered across sites" />
             <StatCard icon="hard-hat" label="Enrolled workers" value={stats.workers} loading={loading} sub="With face enrolment" />
             <StatCard
