@@ -32,23 +32,23 @@ async function main() {
 
   console.log('Creating users...');
   const admin = await prisma.user.create({
-    data: { name: 'Admin User', email: 'admin@test.com', passwordHash, role: 'ADMIN' },
+    data: { name: 'Admin User', email: 'admin@test.com', passwordHash, role: 'ADMIN', emailVerified: true },
   });
 
   const engineer1 = await prisma.user.create({
-    data: { name: 'Engineer One', email: 'engineer1@test.com', passwordHash, role: 'ENGINEER' },
+    data: { name: 'Engineer One', email: 'engineer1@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
   });
 
   const engineer2 = await prisma.user.create({
-    data: { name: 'Engineer Two', email: 'engineer2@test.com', passwordHash, role: 'ENGINEER' },
+    data: { name: 'Engineer Two', email: 'engineer2@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
   });
 
   const client1 = await prisma.user.create({
-    data: { name: 'Client One', email: 'client1@test.com', passwordHash, role: 'CLIENT' },
+    data: { name: 'Client One', email: 'client1@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
   });
 
   const client2 = await prisma.user.create({
-    data: { name: 'Client Two', email: 'client2@test.com', passwordHash, role: 'CLIENT' },
+    data: { name: 'Client Two', email: 'client2@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
   });
 
   console.log('Creating projects...');

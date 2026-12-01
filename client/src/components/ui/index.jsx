@@ -140,6 +140,44 @@ export function Input({ label, hint, error, required, id, icon, className = '', 
   )
 }
 
+/* --------------------------------------------------------- PasswordInput */
+
+/**
+ * Input with a show/hide toggle. The toggle is a real button (keyboard and
+ * screen-reader reachable) that reports its state via aria-pressed.
+ */
+export function PasswordInput({ label, hint, error, required, id, icon = 'lock', className = '', ...props }) {
+  const { fieldId, hintId, errorId } = useFieldIds(id, hint, error)
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="ds-field">
+      <FieldLabel htmlFor={fieldId} label={label} required={required} />
+      <div className={cx('ds-control', icon && 'ds-control--icon', 'ds-control--reveal')}>
+        {icon && <Icon name={icon} size={17} className="ds-control__icon" />}
+        <input
+          id={fieldId}
+          type={visible ? 'text' : 'password'}
+          className={cx('ds-input', error && 'ds-input--error', className)}
+          required={required}
+          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={[hintId, errorId].filter(Boolean).join(' ') || undefined}
+          {...props}
+        />
+        <button
+          type="button"
+          className="ds-control__reveal"
+          onClick={() => setVisible((v) => !v)}
+          aria-pressed={visible}
+          aria-label={visible ? `Hide ${label || 'password'}` : `Show ${label || 'password'}`}
+        >
+          <Icon name={visible ? 'eye-off' : 'eye'} size={17} />
+        </button>
+      </div>
+      <FieldMessages hint={hint} error={error} hintId={hintId} errorId={errorId} />
+    </div>
+  )
+}
+
 /* -------------------------------------------------------------- Textarea */
 
 export function Textarea({ label, hint, error, required, id, className = '', rows = 4, ...props }) {

@@ -100,6 +100,10 @@
 .ds-control { position: relative; display: flex; align-items: center; }
 .ds-control__icon { position: absolute; left: 12px; color: var(--text-muted); pointer-events: none; }
 .ds-control--icon .ds-input { padding-left: 38px; }
+/* PasswordInput: room on the right for the show/hide button. */
+.ds-control--reveal .ds-input { padding-right: 44px; }
+.ds-control__reveal { position: absolute; right: 4px; display: grid; place-items: center; width: 36px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.ds-control__reveal:hover { color: var(--text); background: var(--surface-sunken); }
 .ds-control__chevron { position: absolute; right: 12px; color: var(--text-muted); pointer-events: none; }
 
 .ds-input,

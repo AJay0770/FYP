@@ -11,9 +11,24 @@ model User {
   id            String   @id @default(uuid())
   name          String
   email         String   @unique
-  passwordHash  String
+  // Null for Google-only accounts and for invited engineers who have not yet
+  // set a password - neither can log in with a password until one is set.
+  passwordHash  String?
   role          Role     @default(CLIENT)
   tokenVersion  Int      @default(0)
+  authProvider  AuthProvider @default(LOCAL)
+  googleId      String?  @unique
+  // Self-registered accounts start unverified; admin-created, invited, Google
+  // and pre-existing accounts are verified (the migration backfilled true).
+  emailVerified        Boolean   @default(false)
+  // Only SHA-256 hashes of one-time tokens are stored - the raw token exists
+  // only in the emailed link.
+  emailVerifyTokenHash String?   @unique
+  emailVerifyExpires   DateTime?
+  inviteTokenHash      String?   @unique
+  inviteExpires        DateTime?
+  // Deactivated users can neither log in nor refresh a session.
+  isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -34,6 +49,11 @@ enum Role {
   ADMIN
   ENGINEER
   CLIENT
+}
+
+enum AuthProvider {
+  LOCAL
+  GOOGLE
 }
 
 model Project {

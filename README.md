@@ -183,6 +183,60 @@ source** on a camera and enter `0` (or click **Use laptop webcam**).
   itself: live video works, but without detection. Turn it off while
   `safety_stream.py` runs, or the two will fight over the device.
 
+### Accounts, email verification and invitations
+
+- **Self sign-up** (`/register`, email + password or Google) always creates a
+  **CLIENT** account. Any `role` sent to the API is ignored.
+- Password sign-ups must **verify their email** before logging in. The link
+  (`${CLIENT_URL}/verify-email?token=...`) is valid for 24 hours and works once.
+  If SMTP is not configured, the server writes the link to its console instead
+  of sending it, and only outside production (`NODE_ENV !== 'production'`).
+- **Engineers are invited by an admin** from **Administration → Team**. The
+  invitation link (`/accept-invite?token=...`) is valid for 72 hours and works
+  once, and the engineer sets their own password. The admin never sees it.
+- Admins can **deactivate** a user from the Team page. Deactivated users can't
+  log in or refresh a session.
+- Auth endpoints have an in-memory rate limit. It resets on restart and isn't
+  shared between processes. Move it to a shared store if the API is ever
+  scaled out.
+
+New environment variables:
+
+| File | Variable | Purpose |
+|---|---|---|
+| `server/.env` | `CLIENT_URL` | Public URL of the web app, used in emailed links. Required in production. |
+| `server/.env` | `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_FROM` | Outgoing mail for verification, invite and report emails. |
+| `server/.env` | `GOOGLE_CLIENT_ID` | OAuth Web client ID. If blank, `POST /api/auth/google` returns 503. |
+| `client/.env.local` | `VITE_GOOGLE_CLIENT_ID` | The same client ID. If blank, the Google button is hidden. |
+
+**Setting up "Continue with Google":**
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or
+   select a project, then open **APIs & Services → OAuth consent screen**.
+   Choose **External**, fill in the app name and support email, and add the
+   `email`, `profile` and `openid` scopes.
+2. Go to **APIs & Services → Credentials → Create credentials → OAuth client
+   ID** and choose **Web application**.
+3. Under **Authorized JavaScript origins**, add `http://localhost:5173` and
+   `http://localhost`, plus your production origin (for example
+   `https://app.example.com`). No redirect URI is needed: the app uses Google
+   Identity Services' ID-token flow.
+4. Copy the client ID into `GOOGLE_CLIENT_ID` (server) and
+   `VITE_GOOGLE_CLIENT_ID` (client), then restart both.
+5. While the consent screen is in **Testing**, only the test users you add
+   there can sign in.
+
+The server verifies every Google ID token with `google-auth-library` (the
+audience must match `GOOGLE_CLIENT_ID`, and `email_verified` must be true).
+If the Google email matches an existing account, Google is linked to that
+account and its role is kept. For example, an engineer an admin invited stays
+an ENGINEER.
+
+**Routing:** `/` is the public landing page, then `/login`, `/register`,
+`/verify-email` and `/accept-invite`. The signed-in app lives under `/app`.
+In production, the static host must serve `index.html` for every path
+(SPA fallback). Vite's dev server already does this.
+
 ### Test Health Checks
 
 ```bash

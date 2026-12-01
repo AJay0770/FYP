@@ -1,0 +1,53 @@
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+
+/**
+ * One-time tokens (email verification, engineer invitations).
+ *
+ * The raw token only ever exists in the emailed link; the database stores its
+ * SHA-256 hash. A leaked database row therefore can't be replayed as a link,
+ * and lookups stay exact-match on a unique index (no timing-sensitive compare
+ * of secrets in JS).
+ */
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+function newOneTimeToken(ttlMs) {
+  const token = crypto.randomBytes(32).toString('hex');
+  return { token, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + ttlMs) };
+}
+
+const VERIFY_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+const INVITE_TTL_MS = 72 * 60 * 60 * 1000; // 72h
+
+/**
+ * Where emailed links point. Not a secret, but a silent localhost default in
+ * production would send users dead links, so production must set it.
+ */
+function clientUrl() {
+  const url = process.env.CLIENT_URL || (process.env.NODE_ENV === 'production' ? null : process.env.CORS_ORIGIN || 'http://localhost:5173');
+  if (!url) throw new Error('CLIENT_URL must be set in production');
+  return url.replace(/\/+$/, '');
+}
+
+/**
+ * Issues the same access token + httpOnly refresh cookie for every way of
+ * signing in (password, Google), so the two can't drift apart.
+ */
+function issueSession(res, user) {
+  const accessToken = jwt.sign({ userId: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '24h' });
+  const refreshToken = jwt.sign(
+    { userId: user.id, tokenVersion: user.tokenVersion },
+    process.env.JWT_REFRESH_SECRET,
+    { expiresIn: '7d' }
+  );
+  res.cookie('refreshToken', refreshToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+  return { accessToken, user: { id: user.id, name: user.name, email: user.email, role: user.role } };
+}
+
+module.exports = { hashToken, newOneTimeToken, clientUrl, issueSession, VERIFY_TTL_MS, INVITE_TTL_MS };

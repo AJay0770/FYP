@@ -97,10 +97,14 @@ folders.push({
     // the wrong reason. Ordering is the reliable fix — jar.clear() is async and
     // newman does not await it.
     test('Refresh without cookie', 'POST', '/auth/refresh', { expect: 401 }),
-    test('Register new user', 'POST', '/auth/register',
-      { body: { name: 'Postman User', email: 'postman-{{$timestamp}}@test.com', password: 'password123' }, expect: 201, extra: NO_LEAK }),
+    // role: ADMIN in the body must be ignored - self sign-up is always CLIENT,
+    // and no tokens are issued until the email is verified.
+    test('Register new user (role in body ignored)', 'POST', '/auth/register',
+      { body: { name: 'Postman User', email: 'postman-{{$timestamp}}@test.com', password: 'password123', role: 'ADMIN' }, expect: 201,
+        extra: [...NO_LEAK, 'pm.test("created as CLIENT, no tokens issued", function () { const b = pm.response.json(); pm.expect(b.role).to.equal("CLIENT"); pm.expect(b).to.not.have.property("accessToken"); pm.expect(pm.response.text()).to.not.include("emailVerifyTokenHash"); });'] }),
     test('Register password too short', 'POST', '/auth/register', { body: { name: 'N', email: 'short-{{$timestamp}}@test.com', password: 'abc1' }, expect: 400 }),
     test('Register password without a number', 'POST', '/auth/register', { body: { name: 'N', email: 'nonum-{{$timestamp}}@test.com', password: 'nonumbershere' }, expect: 400 }),
+    test('Register password without a letter', 'POST', '/auth/register', { body: { name: 'N', email: 'noletter-{{$timestamp}}@test.com', password: '1234567890' }, expect: 400 }),
     test('Register missing fields', 'POST', '/auth/register', { body: { email: 'x@y.com' }, expect: 400 }),
     test('Register duplicate email', 'POST', '/auth/register',
       { body: { name: 'Dup', email: 'admin@test.com', password: 'password123' }, expect: 409 }),
@@ -120,6 +124,90 @@ folders.push({
     // so replaying the now-stale cookie must fail even though the cookie jar
     // still holds it.
     test('Refresh with revoked cookie after logout', 'POST', '/auth/refresh', { expect: 401 }),
+  ],
+});
+
+// ---------------------------------------------------------------------------
+// Auth: email verification, Google, invitations, deactivation, admin users
+// ---------------------------------------------------------------------------
+// Raw one-time tokens for seeded accounts - TEST FIXTURES mirrored from
+// seed-comprehensive.js (only their hashes are in the database).
+const E2E_TOKENS = {
+  verifyValid: 'e2e-verify-token-valid',
+  verifyExpired: 'e2e-verify-token-expired',
+  inviteValid: 'e2e-invite-token-valid',
+  inviteExpired: 'e2e-invite-token-expired',
+};
+const codeIs = (code) => `pm.test("code is ${code}", function () { pm.expect(pm.response.json().code).to.equal("${code}"); });`;
+
+folders.push({
+  name: '01b Auth: verification, Google, invites, admin users',
+  item: [
+    // Email verification
+    test('Login before verifying email', 'POST', '/auth/login', { body: { email: 'unverified@test.com', password: 'password123' }, expect: 403, extra: [codeIs('EMAIL_NOT_VERIFIED')] }),
+    test('Unverified login with wrong password reveals nothing', 'POST', '/auth/login', { body: { email: 'unverified@test.com', password: 'wrongpass1' }, expect: 401 }),
+    test('Verify email with unknown token', 'POST', '/auth/verify-email', { body: { token: 'not-a-real-token' }, expect: 400, extra: [codeIs('TOKEN_INVALID')] }),
+    test('Verify email missing token', 'POST', '/auth/verify-email', { body: {}, expect: 400 }),
+    test('Verify email with expired token', 'POST', '/auth/verify-email', { body: { token: E2E_TOKENS.verifyExpired }, expect: 400, extra: [codeIs('TOKEN_EXPIRED')] }),
+    test('Verify email with valid token', 'POST', '/auth/verify-email', { body: { token: E2E_TOKENS.verifyValid }, expect: 200 }),
+    test('Verification link is single-use', 'POST', '/auth/verify-email', { body: { token: E2E_TOKENS.verifyValid }, expect: 400, extra: [codeIs('TOKEN_INVALID')] }),
+    test('Login after verifying email', 'POST', '/auth/login', { body: { email: 'unverified@test.com', password: 'password123' }, expect: 200, extra: NO_LEAK }),
+    // Resend: identical answer for unknown and known addresses; per-address limit.
+    test('Resend verification unknown email', 'POST', '/auth/resend-verification', { body: { email: 'nobody-{{$timestamp}}@test.com' }, expect: 200,
+      extra: ['pm.collectionVariables.set("resendGeneric", pm.response.json().message);'] }),
+    test('Resend verification known email (same answer)', 'POST', '/auth/resend-verification', { body: { email: 'expiredverify@test.com' }, expect: 200,
+      extra: ['pm.test("does not reveal whether the email exists", function () { pm.expect(pm.response.json().message).to.equal(pm.collectionVariables.get("resendGeneric")); });'] }),
+    test('Resend verification again within a minute', 'POST', '/auth/resend-verification', { body: { email: 'expiredverify@test.com' }, expect: 429 }),
+    test('Resend verification missing email', 'POST', '/auth/resend-verification', { body: {}, expect: 400 }),
+    // Google. Real ID tokens can't be minted here; these cover validation and
+    // the "not configured" path (503 when GOOGLE_CLIENT_ID is unset).
+    test('Google sign-in without credential', 'POST', '/auth/google', { body: {}, expect: [400, 503] }),
+    test('Google sign-in with forged credential', 'POST', '/auth/google', { body: { credential: 'eyJhbGciOiJSUzI1NiJ9.e30.forged' }, expect: [401, 503] }),
+    test('Password login on Google-only account', 'POST', '/auth/login', { body: { email: 'googleonly@test.com', password: 'password123' }, expect: 400, extra: [codeIs('USE_GOOGLE')] }),
+    // Admin user management (/api/admin/users): ADMIN only.
+    test('Admin list users as ADMIN', 'GET', '/admin/users', { auth: 'adminToken', expect: 200,
+      extra: [...NO_LEAK, 'pm.test("no token hashes", function () { const t = pm.response.text(); pm.expect(t).to.not.include("inviteTokenHash"); pm.expect(t).to.not.include("emailVerifyTokenHash"); pm.expect(t).to.not.include("tokenVersion"); });'] }),
+    test('Admin list users filtered by role', 'GET', '/admin/users?role=ENGINEER', { auth: 'adminToken', expect: 200,
+      extra: ['pm.test("only engineers", function () { pm.response.json().forEach(function (u) { pm.expect(u.role).to.equal("ENGINEER"); }); });'] }),
+    test('Admin list users bad role filter', 'GET', '/admin/users?role=OWNER', { auth: 'adminToken', expect: 400 }),
+    test('Admin list users as ENGINEER', 'GET', '/admin/users', { auth: 'engineer1Token', expect: 403 }),
+    test('Admin list users as CLIENT', 'GET', '/admin/users', { auth: 'client1Token', expect: 403 }),
+    test('Admin list users unauthenticated', 'GET', '/admin/users', { expect: 401 }),
+    test('Admin create engineer (invite)', 'POST', '/admin/users', { auth: 'adminToken', body: { name: 'Invited Via API', email: 'invite.{{$timestamp}}@example.com', role: 'ENGINEER', password: 'ShouldBeIgnored1' }, expect: 201,
+      extra: [...NO_LEAK, 'pm.test("engineer, verified, invite pending, no password or token returned", function () { const b = pm.response.json(); pm.expect(b.user.role).to.equal("ENGINEER"); pm.expect(b.user.emailVerified).to.equal(true); pm.expect(b.user.invitePending).to.equal(true); pm.expect(pm.response.text()).to.not.include("ShouldBeIgnored1"); pm.expect(pm.response.text()).to.not.include("inviteTokenHash"); });',
+        'pm.collectionVariables.set("invitedViaApi", pm.response.json().user.id);'] }),
+    test('Admin create CLIENT via admin endpoint (not allowed)', 'POST', '/admin/users', { auth: 'adminToken', body: { name: 'X', email: 'xclient.{{$timestamp}}@example.com', role: 'CLIENT' }, expect: 400 }),
+    test('Admin create ADMIN via admin endpoint (not allowed)', 'POST', '/admin/users', { auth: 'adminToken', body: { name: 'X', email: 'xadmin.{{$timestamp}}@example.com', role: 'ADMIN' }, expect: 400 }),
+    test('Admin create engineer duplicate email', 'POST', '/admin/users', { auth: 'adminToken', body: { name: 'X', email: 'engineer1@test.com', role: 'ENGINEER' }, expect: 409 }),
+    test('Admin create engineer bad email', 'POST', '/admin/users', { auth: 'adminToken', body: { name: 'X', email: 'not-an-email', role: 'ENGINEER' }, expect: 400 }),
+    test('Admin create engineer as ENGINEER', 'POST', '/admin/users', { auth: 'engineer1Token', body: { name: 'X', email: 'x.{{$timestamp}}@example.com', role: 'ENGINEER' }, expect: 403 }),
+    test('Admin create engineer as CLIENT', 'POST', '/admin/users', { auth: 'client1Token', body: { name: 'X', email: 'x.{{$timestamp}}@example.com', role: 'ENGINEER' }, expect: 403 }),
+    test('Admin resend invite', 'POST', '/admin/users/{{invitedViaApi}}/resend-invite', { auth: 'adminToken', expect: 200 }),
+    test('Admin resend invite to active account', 'POST', `/admin/users/${V('engineer1')}/resend-invite`, { auth: 'adminToken', expect: 400 }),
+    // Accepting an invitation
+    test('Login as invited engineer before setting password', 'POST', '/auth/login', { body: { email: 'invited@test.com', password: 'anything1' }, expect: 400, extra: [codeIs('PASSWORD_NOT_SET')] }),
+    test('Accept invite with mismatched passwords', 'POST', '/auth/accept-invite', { body: { token: E2E_TOKENS.inviteValid, password: 'NewPassword1', confirmPassword: 'NewPassword2' }, expect: 400 }),
+    test('Accept invite with weak password', 'POST', '/auth/accept-invite', { body: { token: E2E_TOKENS.inviteValid, password: 'short', confirmPassword: 'short' }, expect: 400 }),
+    test('Accept invite with unknown token', 'POST', '/auth/accept-invite', { body: { token: 'nope', password: 'NewPassword1', confirmPassword: 'NewPassword1' }, expect: 400, extra: [codeIs('TOKEN_INVALID')] }),
+    test('Accept invite with expired token', 'POST', '/auth/accept-invite', { body: { token: E2E_TOKENS.inviteExpired, password: 'NewPassword1', confirmPassword: 'NewPassword1' }, expect: 400, extra: [codeIs('TOKEN_EXPIRED')] }),
+    test('Accept invite', 'POST', '/auth/accept-invite', { body: { token: E2E_TOKENS.inviteValid, password: 'NewPassword1', confirmPassword: 'NewPassword1' }, expect: 200 }),
+    test('Invite link is single-use', 'POST', '/auth/accept-invite', { body: { token: E2E_TOKENS.inviteValid, password: 'OtherPassword1', confirmPassword: 'OtherPassword1' }, expect: 400, extra: [codeIs('TOKEN_INVALID')] }),
+    test('Login as engineer after accepting invite', 'POST', '/auth/login', { body: { email: 'invited@test.com', password: 'NewPassword1' }, expect: 200,
+      extra: ['pm.test("is an ENGINEER", function () { pm.expect(pm.response.json().user.role).to.equal("ENGINEER"); });'] }),
+    // Deactivation. Logging in first leaves this user's refresh cookie in the
+    // jar, so the refresh test below proves the cookie dies on deactivation.
+    test('Admin cannot deactivate themselves', 'PATCH', `/admin/users/${V('admin')}`, { auth: 'adminToken', body: { isActive: false }, expect: 400 }),
+    test('Admin cannot demote themselves', 'PATCH', `/admin/users/${V('admin')}`, { auth: 'adminToken', body: { role: 'ENGINEER' }, expect: 400 }),
+    test('Deactivate as ENGINEER', 'PATCH', `/admin/users/${V('deactivatable')}`, { auth: 'engineer1Token', body: { isActive: false }, expect: 403 }),
+    test('Deactivate invalid body', 'PATCH', `/admin/users/${V('deactivatable')}`, { auth: 'adminToken', body: { isActive: 'no' }, expect: 400 }),
+    test('Deactivate unknown user', 'PATCH', '/admin/users/00000000-0000-4000-8000-999999999999', { auth: 'adminToken', body: { isActive: false }, expect: 404 }),
+    test('Login as user to be deactivated', 'POST', '/auth/login', { body: { email: 'deactivate@test.com', password: 'password123' }, expect: 200 }),
+    test('Deactivate user as ADMIN', 'PATCH', `/admin/users/${V('deactivatable')}`, { auth: 'adminToken', body: { isActive: false }, expect: 200,
+      extra: [...NO_LEAK, 'pm.test("now inactive", function () { pm.expect(pm.response.json().isActive).to.equal(false); });'] }),
+    test('Deactivated user cannot refresh', 'POST', '/auth/refresh', { expect: [401, 403] }),
+    test('Deactivated user cannot log in', 'POST', '/auth/login', { body: { email: 'deactivate@test.com', password: 'password123' }, expect: 403, extra: [codeIs('ACCOUNT_DISABLED')] }),
+    test('Reactivate user as ADMIN', 'PATCH', `/admin/users/${V('deactivatable')}`, { auth: 'adminToken', body: { isActive: true }, expect: 200 }),
+    test('Reactivated user can log in', 'POST', '/auth/login', { body: { email: 'deactivate@test.com', password: 'password123' }, expect: 200 }),
   ],
 });
 

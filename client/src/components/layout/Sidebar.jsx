@@ -114,17 +114,16 @@ export default function Sidebar({ user, view, section, project, collapsed, onTog
           <>
             <NavHeading>Administration</NavHeading>
             <ul className="nav-list">
-              <NavItem icon="users" label="Users" collapsed={rail} active={view === 'users'} onClick={() => go({ view: 'users' })} />
+              <NavItem icon="users" label="Team" collapsed={rail} active={view === 'users'} onClick={() => go({ view: 'users' })} />
               <NavItem icon="credit-card" label="Billing & plan" collapsed={rail} active={view === 'billing'} onClick={() => go({ view: 'billing' })} />
+              {/* Design system: ADMIN only (the route is guarded by RoleRoute too). */}
+              <NavItem icon="palette" label="Design system" collapsed={rail} active={view === 'gallery'} onClick={() => go({ view: 'gallery' })} />
             </ul>
           </>
         )}
       </nav>
 
       <div className="sidebar__footer">
-        <ul className="nav-list">
-          <NavItem icon="palette" label="Design system" collapsed={rail} active={view === 'gallery'} onClick={() => go({ view: 'gallery' })} />
-        </ul>
         {!isDrawer && (
           <button
             type="button"

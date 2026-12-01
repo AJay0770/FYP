@@ -56,7 +56,8 @@ router.post('/', authenticateToken, authorizeRole('ADMIN'), async (req, res) => 
 
     // bcrypt cost 12, same as registration.
     const user = await prisma.user.create({
-      data: { name, email, role, passwordHash: await bcrypt.hash(password, 12) },
+      // Admin-created: the admin vouches for the address, so no verification step.
+      data: { name, email, role, passwordHash: await bcrypt.hash(password, 12), emailVerified: true },
       select: PUBLIC_FIELDS,
     });
     res.status(201).json(user);

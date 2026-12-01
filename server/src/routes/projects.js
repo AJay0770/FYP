@@ -195,7 +195,7 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
       }
       // bcrypt cost 12, same as registration. Role is fixed to CLIENT: an
       // engineer can never create an ADMIN or ENGINEER account this way.
-      newClient = { name: clientName, email, passwordHash: await bcrypt.hash(password, 12), role: 'CLIENT' };
+      newClient = { name: clientName, email, passwordHash: await bcrypt.hash(password, 12), role: 'CLIENT', emailVerified: true };
     }
 
     const engineerIds = isEngineer ? [req.user.userId] : Array.isArray(body.engineerIds) ? [...new Set(body.engineerIds.map(String))] : [];
@@ -223,7 +223,7 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
         return res.status(409).json({ error: 'A user with that email already exists - choose them as an existing engineer instead' });
       }
       // Role fixed to ENGINEER; bcrypt cost 12 as everywhere else.
-      newEngineer = { name: engineerName, email, passwordHash: await bcrypt.hash(password, 12), role: 'ENGINEER' };
+      newEngineer = { name: engineerName, email, passwordHash: await bcrypt.hash(password, 12), role: 'ENGINEER', emailVerified: true };
     }
 
     const project = await prisma.$transaction(async (tx) => {

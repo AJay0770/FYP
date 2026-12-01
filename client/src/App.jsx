@@ -1,35 +1,108 @@
-import { useEffect, useState, useContext } from 'react'
+import { lazy, Suspense, useEffect, useState, useContext } from 'react'
 import { AuthProvider, AuthContext } from './context/AuthContext'
 import api from './api/axios'
-import { Badge, Icon, Tabs } from './components/ui'
+import { Badge, Icon, Spinner } from './components/ui'
 import RegisterPage from './pages/RegisterPage'
 import LoginPage from './pages/LoginPage'
+import LandingPage from './pages/LandingPage'
+import VerifyEmailPage from './pages/VerifyEmailPage'
+import AcceptInvitePage from './pages/AcceptInvitePage'
 import ProjectListPage from './pages/ProjectListPage'
 import DashboardPage from './pages/DashboardPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
 import NewProjectPage from './pages/NewProjectPage'
 import BillingPage from './pages/BillingPage'
-import UsersPage from './pages/UsersPage'
-import ComponentGallery from './pages/ComponentGallery'
+import TeamPage from './pages/TeamPage'
+import RoleRoute from './components/auth/RoleRoute'
 import MediaBanner from './components/MediaBanner'
 import AppShell from './components/layout/AppShell'
 import useProjectList from './components/layout/useProjectList'
 import { sectionMeta } from './components/layout/navigation'
 import { HERO_POSTER, HERO_VIDEO } from './utils/projectMedia'
+import { Link, navigate, useLocation } from './router'
 import './App.css'
 
+// Admin-only, so it's split into its own chunk and only fetched for admins.
+const ComponentGallery = lazy(() => import('./pages/ComponentGallery'))
+
+// ▼ EDIT: signed-in URLs. Views still swap in place; the URL just mirrors them
+// so a page can be reloaded or typed in (and guarded) directly.
+const VIEW_PATHS = {
+  dashboard: '/app',
+  list: '/app/projects',
+  create: '/app/projects/new',
+  billing: '/app/billing',
+  users: '/app/team',
+  gallery: '/app/design-system',
+}
+
+function viewFromPath(path) {
+  const entry = Object.entries(VIEW_PATHS).find(([, p]) => p === path)
+  if (entry) return { view: entry[0], projectId: null }
+  const m = path.match(/^\/app\/projects\/([0-9a-f-]{36})$/i)
+  if (m) return { view: 'detail', projectId: m[1] }
+  return null
+}
+
+const PUBLIC_PATHS = ['/', '/login', '/register', '/verify-email', '/accept-invite']
+
+/** The split-screen used by login, sign-up, verification and invitation pages. */
+function AuthLayout({ apiStatus, children }) {
+  return (
+    <>
+      <a className="ds-skip-link" href="#main">Skip to main content</a>
+      {/* ▼ EDIT: login / register screen. Styles: App.css "Auth screen" */}
+      <main id="main" className="auth">
+        <MediaBanner videoSrc={HERO_VIDEO} poster={HERO_POSTER} className="auth__hero">
+          <Link to="/" className="auth__brand">
+            <span className="auth__logo" aria-hidden="true"><Icon name="hard-hat" size={22} /></span>
+            BuildSite&nbsp;360
+          </Link>
+          <div className="ds-eyebrow">Construction site intelligence</div>
+          <h1>Every site, one view.</h1>
+          <p>
+            Site monitoring with real-time safety detection, material tracking, and attendance.
+          </p>
+          <ul className="auth__features">
+            <li><Icon name="shield-alert" size={16} />AI helmet detection on live camera feeds</li>
+            <li><Icon name="user-check" size={16} />Face-recognition attendance</li>
+            <li><Icon name="calculator" size={16} />BOQ-based estimates and budget control</li>
+            <li><Icon name="file-text" size={16} />Daily and weekly PDF reports</li>
+          </ul>
+        </MediaBanner>
+
+        <section className="auth__panel" aria-label="Account">
+          <div className="auth__panel-top">
+            <Link to="/" className="auth__home"><Icon name="arrow-left" size={15} /> Home</Link>
+            <Badge variant={apiStatus === 'connected' ? 'success' : 'danger'} dot>
+              {apiStatus === 'connected' ? 'API connected' : apiStatus === 'checking' ? 'Checking…' : 'API disconnected'}
+            </Badge>
+          </div>
+          <div className="auth__forms">{children}</div>
+        </section>
+      </main>
+    </>
+  )
+}
+
+function Redirect({ to }) {
+  useEffect(() => { navigate(to, { replace: true }) }, [to])
+  return null
+}
+
 function AppContent() {
-  const { user, logout } = useContext(AuthContext)
+  const { user, logout, initializing } = useContext(AuthContext)
+  const { path, query } = useLocation()
   const [apiStatus, setApiStatus] = useState('checking')
-  // Signed-in users land on the portfolio dashboard.
-  const [view, setView] = useState('dashboard') // dashboard | list | create | detail | billing | users | gallery
-  const [selectedProjectId, setSelectedProjectId] = useState(null)
   // Which part of the open project is shown (sidebar). See ProjectDetailPage.
   const [section, setSection] = useState('overview')
   // The open project as last loaded/edited by ProjectDetailPage, for the shell's labels.
   const [currentProject, setCurrentProject] = useState(null)
   const projectList = useProjectList(Boolean(user))
-  const [authTab, setAuthTab] = useState('login')
+
+  const route = viewFromPath(path)
+  const view = route?.view
+  const selectedProjectId = route?.projectId || null
 
   useEffect(() => {
     api.get('/health')
@@ -37,35 +110,57 @@ function AppContent() {
       .catch(() => setApiStatus('disconnected'))
   }, [])
 
-  // Views swap in place (no router), so the browser keeps the previous view's
-  // scroll offset. Start each newly shown view from the top instead.
+  // Views swap in place, so the browser keeps the previous view's scroll
+  // offset. Start each newly shown view from the top instead.
   useEffect(() => {
     window.scrollTo(0, 0)
-  }, [view, selectedProjectId, section])
+  }, [path, section])
+
+  if (initializing) {
+    return <div className="app-boot" aria-busy="true"><Spinner size={28} label="Loading" /></div>
+  }
+
+  // ---- Public pages ----
+  if (path === '/') return <LandingPage />
+  if (path === '/login' || path === '/register') {
+    if (user) return <Redirect to="/app" />
+    return (
+      <AuthLayout apiStatus={apiStatus}>
+        {path === '/login' ? <LoginPage onSignedIn={() => navigate('/app')} /> : <RegisterPage onSignedIn={() => navigate('/app')} />}
+      </AuthLayout>
+    )
+  }
+  if (path === '/verify-email') return <AuthLayout apiStatus={apiStatus}><VerifyEmailPage token={query.get('token')} /></AuthLayout>
+  if (path === '/accept-invite') return <AuthLayout apiStatus={apiStatus}><AcceptInvitePage token={query.get('token')} /></AuthLayout>
+
+  // ---- Everything else is behind auth ----
+  if (!user) return <Redirect to={PUBLIC_PATHS.includes(path) ? path : '/login'} />
+  if (!route) return <Redirect to="/app" />
+
+  const setView = (next) => navigate(VIEW_PATHS[next] || '/app')
 
   const handleSelectProject = (projectId, nextSection = 'overview') => {
     if (projectId !== selectedProjectId) setCurrentProject(projectList.projects.find((p) => p.id === projectId) || null)
-    setSelectedProjectId(projectId)
     setSection(nextSection)
-    setView('detail')
+    navigate(`/app/projects/${projectId}`)
   }
 
   const handleBackToList = () => {
-    setSelectedProjectId(null)
     setCurrentProject(null)
     setView('list')
   }
 
+  const goDashboard = () => setView('dashboard')
+
   const handleLogout = async () => {
     await logout()
-    setView('dashboard')
-    setSelectedProjectId(null)
     setCurrentProject(null)
     setSection('overview')
+    navigate('/')
   }
 
   // Sidebar destinations: the same views the old header buttons and project tabs opened.
-  const navigate = (dest) => {
+  const onNavigate = (dest) => {
     if (dest.view === 'list') handleBackToList()
     else if (dest.view === 'detail') handleSelectProject(selectedProjectId, dest.section)
     else setView(dest.view)
@@ -82,58 +177,10 @@ function AppContent() {
         ? [{ label: projectName }]
         : [{ label: projectName, onClick: () => setSection('overview') }, { label: sectionMeta(section).label }]),
     ],
-    users: [{ label: 'Administration' }, { label: 'Users' }],
+    users: [{ label: 'Administration' }, { label: 'Team' }],
     billing: [{ label: 'Administration' }, { label: 'Billing & plan' }],
-    gallery: [{ label: 'Design system' }],
+    gallery: [{ label: 'Administration' }, { label: 'Design system' }],
   }[view]
-
-  if (!user) {
-    return (
-      <>
-        <a className="ds-skip-link" href="#main">Skip to main content</a>
-        {/* ▼ EDIT: login / register screen. Styles: App.css "Auth screen" */}
-        <main id="main" className="auth">
-          <MediaBanner videoSrc={HERO_VIDEO} poster={HERO_POSTER} className="auth__hero">
-            <div className="auth__brand">
-              <span className="auth__logo" aria-hidden="true"><Icon name="hard-hat" size={22} /></span>
-              BuildSite&nbsp;360
-            </div>
-            <div className="ds-eyebrow">Construction site intelligence</div>
-            <h1>Every site, one view.</h1>
-            <p>
-              Site monitoring with real-time safety detection, material tracking, and attendance.
-            </p>
-            <ul className="auth__features">
-              <li><Icon name="shield-alert" size={16} />AI helmet detection on live camera feeds</li>
-              <li><Icon name="user-check" size={16} />Face-recognition attendance</li>
-              <li><Icon name="package" size={16} />Material deliveries and consumption</li>
-              <li><Icon name="file-text" size={16} />Daily and weekly PDF reports</li>
-            </ul>
-          </MediaBanner>
-
-          <section className="auth__panel" aria-label="Sign in">
-            <div className="auth__panel-top">
-              <span className="auth__panel-brand">BuildSite&nbsp;360</span>
-              <Badge variant={apiStatus === 'connected' ? 'success' : 'danger'} dot>
-                {apiStatus === 'connected' ? 'API connected' : apiStatus === 'checking' ? 'Checking…' : 'API disconnected'}
-              </Badge>
-            </div>
-            <div className="auth__forms">
-              <Tabs
-                label="Account"
-                tabs={[{ id: 'login', label: 'Log in' }, { id: 'register', label: 'Create account' }]}
-                value={authTab}
-                onChange={setAuthTab}
-              />
-              {/* Both stay mounted so switching tabs never loses what was typed. */}
-              <div hidden={authTab !== 'login'}><LoginPage /></div>
-              <div hidden={authTab !== 'register'}><RegisterPage /></div>
-            </div>
-          </section>
-        </main>
-      </>
-    )
-  }
 
   return (
     <>
@@ -144,7 +191,7 @@ function AppContent() {
           view,
           section,
           project: selectedProjectId ? currentProject || { name: 'Loading project…' } : null,
-          onNavigate: navigate,
+          onNavigate,
         }}
         topBarProps={{
           user,
@@ -184,9 +231,15 @@ function AppContent() {
             onBack={handleBackToList}
           />
         )}
-        {view === 'billing' && <BillingPage />}
-        {view === 'users' && <UsersPage />}
-        {view === 'gallery' && <ComponentGallery onBack={handleBackToList} />}
+        {view === 'billing' && <RoleRoute allowedRoles={['ADMIN']} onBack={goDashboard}><BillingPage /></RoleRoute>}
+        {view === 'users' && <RoleRoute allowedRoles={['ADMIN']} onBack={goDashboard}><TeamPage /></RoleRoute>}
+        {view === 'gallery' && (
+          <RoleRoute allowedRoles={['ADMIN']} onBack={goDashboard}>
+            <Suspense fallback={<Spinner size={24} label="Loading" />}>
+              <ComponentGallery onBack={handleBackToList} />
+            </Suspense>
+          </RoleRoute>
+        )}
       </AppShell>
     </>
   )

@@ -1,30 +1,41 @@
 import { useState, useContext } from 'react'
 import { AuthContext } from '../context/AuthContext'
-import { Button, Card, Input } from '../components/ui'
+import { Button, Card, Input, PasswordInput } from '../components/ui'
+import GoogleSignIn from '../components/auth/GoogleSignIn'
+import ResendVerification from '../components/auth/ResendVerification'
+import { Link } from '../router'
 
-export default function LoginPage() {
+export default function LoginPage({ onSignedIn }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  // Set when the server says the email isn't verified yet (403 EMAIL_NOT_VERIFIED).
+  const [unverifiedEmail, setUnverifiedEmail] = useState('')
   const { login, loading } = useContext(AuthContext)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    setUnverifiedEmail('')
     try {
       await login(email, password)
+      onSignedIn?.()
     } catch (err) {
-      setError(err.response?.data?.error || 'Login failed')
+      const data = err.response?.data
+      if (data?.code === 'EMAIL_NOT_VERIFIED') setUnverifiedEmail(data.email || email)
+      setError(data?.error || 'Login failed')
     }
   }
 
   // ▼ EDIT: the "Log in" card: title, fields and button text below
   return (
-    <Card title="Log in">
+    <Card title="Log in" subtitle="Welcome back to BuildSite 360">
+      <GoogleSignIn text="signin_with" onSignedIn={onSignedIn} />
       <form onSubmit={handleSubmit} noValidate>
         {error && (
           <p className="ds-field__error" role="alert">{error}</p>
         )}
+        {unverifiedEmail && <ResendVerification email={unverifiedEmail} />}
         <Input
           label="Email"
           type="email"
@@ -34,19 +45,19 @@ export default function LoginPage() {
           onChange={(e) => setEmail(e.target.value)}
           required
         />
-        <Input
+        <PasswordInput
           label="Password"
-          type="password"
           autoComplete="current-password"
           placeholder="••••••••"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
         />
-        <Button type="submit" disabled={loading} fullWidth>
+        <Button type="submit" disabled={loading || !email || !password} fullWidth>
           {loading ? 'Logging in…' : 'Log in'}
         </Button>
       </form>
+      <p className="auth-switch">New to BuildSite 360? <Link to="/register">Create an account</Link></p>
     </Card>
   )
 }

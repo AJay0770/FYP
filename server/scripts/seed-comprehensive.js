@@ -26,9 +26,26 @@ const ID = {
   worker1: '00000000-0000-4000-8000-000000000301',
   worker2: '00000000-0000-4000-8000-000000000302',
   subscription: '00000000-0000-4000-8000-000000000401',
+  unverified: '00000000-0000-4000-8000-000000000006',
+  expiredVerify: '00000000-0000-4000-8000-000000000007',
+  googleOnly: '00000000-0000-4000-8000-000000000008',
+  invited: '00000000-0000-4000-8000-000000000009',
+  invitedExpired: '00000000-0000-4000-8000-000000000010',
+  deactivatable: '00000000-0000-4000-8000-000000000011',
 };
 
 const PASSWORD = 'password123';
+
+// E2E TEST FIXTURES ONLY - raw one-time tokens for seeded accounts, so the
+// Postman suite can verify/accept without an inbox. Never used outside this
+// throwaway test database. Mirrored in build-postman-collection.js.
+const E2E_TOKENS = {
+  verifyValid: 'e2e-verify-token-valid',
+  verifyExpired: 'e2e-verify-token-expired',
+  inviteValid: 'e2e-invite-token-valid',
+  inviteExpired: 'e2e-invite-token-expired',
+};
+const { hashToken } = require('../src/utils/authTokens');
 
 function minutesAgo(minutes) {
   return new Date(Date.now() - minutes * 60 * 1000);
@@ -66,11 +83,31 @@ async function main() {
   console.log('Creating users...');
   await prisma.user.createMany({
     data: [
-      { id: ID.admin, name: 'Admin User', email: 'admin@test.com', passwordHash, role: 'ADMIN' },
-      { id: ID.engineer1, name: 'Engineer One', email: 'engineer1@test.com', passwordHash, role: 'ENGINEER' },
-      { id: ID.engineer2, name: 'Engineer Two', email: 'engineer2@test.com', passwordHash, role: 'ENGINEER' },
-      { id: ID.client1, name: 'Client One', email: 'client1@test.com', passwordHash, role: 'CLIENT' },
-      { id: ID.client2, name: 'Client Two', email: 'client2@test.com', passwordHash, role: 'CLIENT' },
+      { id: ID.admin, name: 'Admin User', email: 'admin@test.com', passwordHash, role: 'ADMIN', emailVerified: true },
+      { id: ID.engineer1, name: 'Engineer One', email: 'engineer1@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
+      { id: ID.engineer2, name: 'Engineer Two', email: 'engineer2@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
+      { id: ID.client1, name: 'Client One', email: 'client1@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
+      { id: ID.client2, name: 'Client Two', email: 'client2@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
+    ],
+  });
+
+  // Accounts in each auth state the e2e suite exercises. Their one-time
+  // tokens are fixed TEST FIXTURES (see E2E_TOKENS) so the collection can use
+  // them without reading email; only the SHA-256 hash is stored, as in prod.
+  const hour = 60 * 60 * 1000;
+  await prisma.user.createMany({
+    data: [
+      { id: ID.unverified, name: 'Unverified Client', email: 'unverified@test.com', passwordHash, role: 'CLIENT', emailVerified: false,
+        emailVerifyTokenHash: hashToken(E2E_TOKENS.verifyValid), emailVerifyExpires: new Date(Date.now() + 24 * hour) },
+      { id: ID.expiredVerify, name: 'Expired Link Client', email: 'expiredverify@test.com', passwordHash, role: 'CLIENT', emailVerified: false,
+        emailVerifyTokenHash: hashToken(E2E_TOKENS.verifyExpired), emailVerifyExpires: new Date(Date.now() - hour) },
+      { id: ID.googleOnly, name: 'Google Client', email: 'googleonly@test.com', passwordHash: null, role: 'CLIENT', emailVerified: true,
+        authProvider: 'GOOGLE', googleId: 'e2e-google-subject' },
+      { id: ID.invited, name: 'Invited Engineer', email: 'invited@test.com', passwordHash: null, role: 'ENGINEER', emailVerified: true,
+        inviteTokenHash: hashToken(E2E_TOKENS.inviteValid), inviteExpires: new Date(Date.now() + 72 * hour) },
+      { id: ID.invitedExpired, name: 'Expired Invite Engineer', email: 'invitedexpired@test.com', passwordHash: null, role: 'ENGINEER', emailVerified: true,
+        inviteTokenHash: hashToken(E2E_TOKENS.inviteExpired), inviteExpires: new Date(Date.now() - hour) },
+      { id: ID.deactivatable, name: 'Deactivatable Engineer', email: 'deactivate@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
     ],
   });
 
