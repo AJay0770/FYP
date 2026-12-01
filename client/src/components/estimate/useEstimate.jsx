@@ -132,7 +132,12 @@ export function useAutosave(value, save, { delay = 800, enabled = true } = {}) {
   // Save anything pending when the editor unmounts (e.g. switching steps).
   useEffect(() => () => { if (dirty.current) flush() }, [flush])
 
-  return { status, error, flush }
+  // When the server changed the record externally (e.g. a price change
+  // re-priced a line), the editor resets its form to the new values; this
+  // marks them as already saved so the reset isn't saved back.
+  const markSaved = useCallback((v) => { lastSaved.current = JSON.stringify(v); dirty.current = false }, [])
+
+  return { status, error, flush, markSaved }
 }
 
 /* ------------------------------------------------------- Field helpers */

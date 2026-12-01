@@ -861,6 +861,89 @@ inputItems.push(
 folders.push({ name: '15 Estimate inputs', item: inputItems });
 
 // ---------------------------------------------------------------------------
+// BOQ lines, suggested BOQ, labor / equipment / other costs, phases
+// ---------------------------------------------------------------------------
+const boqItems = [];
+READ_SCOPE.forEach(([tok, code, label]) => {
+  boqItems.push(test(`BOQ as ${label}`, 'GET', '/projects/{{project1}}/boq', { auth: tok, expect: code }));
+});
+boqItems.push(
+  test('BOQ lists phases and the seeded catalog line', 'GET', '/projects/{{project1}}/boq', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("phases + seeded line + server totals", function () { const b = pm.response.json(); pm.expect(b.phases.length).to.equal(3); const greyId = b.phases.find(function (p) { return p.type === "GREY_STRUCTURE"; }).id; pm.collectionVariables.set("greyPhaseId", greyId); pm.collectionVariables.set("finishPhaseId", b.phases.find(function (p) { return p.type === "FINISHING"; }).id); const line = b.items.find(function (i) { return i.id === pm.variables.get("boqCement"); }); pm.expect(line.catalogItemId).to.equal(pm.collectionVariables.get("cementId")); pm.expect(Number(b.totals.subtotal)).to.equal(Number(line.amount)); });'] }),
+  test('Add BOQ line as CLIENT', 'POST', '/projects/{{project1}}/boq', { auth: 'client1Token', body: { phaseId: '{{greyPhaseId}}', category: 'OTHER', name: 'X', unit: 'lot', quantity: 1, rate: 1 }, expect: 403 }),
+  test('Add BOQ line without rate or catalog item', 'POST', '/projects/{{project1}}/boq', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', category: 'OTHER', name: 'X', unit: 'lot', quantity: 1 }, expect: 400 }),
+  test('Add BOQ line with another project phase', 'POST', '/projects/{{project1}}/boq', { auth: 'adminToken', body: { phaseId: '00000000-0000-4000-8000-999999999999', category: 'OTHER', name: 'X', unit: 'lot', quantity: 1, rate: 1 }, expect: 400 }),
+  test('Add BOQ line negative quantity', 'POST', '/projects/{{project1}}/boq', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', category: 'OTHER', name: 'X', unit: 'lot', quantity: -1, rate: 1 }, expect: 400 }),
+  test('Add BOQ line wastage over 100%', 'POST', '/projects/{{project1}}/boq', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', category: 'OTHER', name: 'X', unit: 'lot', quantity: 1, rate: 1, wastagePct: 150 }, expect: 400 }),
+  test('Add BOQ line bad category', 'POST', '/projects/{{project1}}/boq', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', category: '<script>', name: 'X', unit: 'lot', quantity: 1, rate: 1 }, expect: 400 }),
+  test('Add custom BOQ line (custom category)', 'POST', '/projects/{{project1}}/boq', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', category: 'Site office', name: 'Temporary site office', unit: 'lot', quantity: 1, rate: '50000', supplier: 'Local' }, expect: 201,
+    extra: ['pm.test("amount + custom category normalised", function () { const b = pm.response.json(); pm.expect(Number(b.item.amount)).to.equal(50000); pm.expect(b.item.category).to.equal("SITE_OFFICE"); pm.expect(b.item.source).to.equal("MANUAL"); pm.expect(b.totals).to.have.property("grandTotal"); });', 'pm.collectionVariables.set("boqManualId", pm.response.json().item.id);'] }),
+  test('Add catalog line (rate follows catalog)', 'POST', '/projects/{{project1}}/boq', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', catalogItemId: '{{cementId}}', category: 'CEMENT', name: 'Cement - plinth', unit: 'bag', quantity: 10, wastagePct: 5 }, expect: 201,
+    extra: ['pm.test("rate = catalog price, unlocked, wastage applied once", function () { const i = pm.response.json().item; pm.expect(Number(i.rate)).to.equal(1450); pm.expect(i.rateLocked).to.equal(false); pm.expect(Number(i.totalQuantity)).to.equal(10.5); pm.expect(Number(i.amount)).to.equal(15225); });', 'pm.collectionVariables.set("boqCatalogId", pm.response.json().item.id);'] }),
+  test('Typing a rate locks it', 'PATCH', '/projects/{{project1}}/boq/{{boqCatalogId}}', { auth: 'engineer1Token', body: { rate: 1500 }, expect: 200,
+    extra: ['pm.test("locked at 1500", function () { const i = pm.response.json().item; pm.expect(i.rateLocked).to.equal(true); pm.expect(Number(i.amount)).to.equal(15750); });'] }),
+  test('Back to the catalog price', 'PATCH', '/projects/{{project1}}/boq/{{boqCatalogId}}', { auth: 'engineer1Token', body: { rateLocked: false }, expect: 200,
+    extra: ['pm.test("unlocked at 1450", function () { const i = pm.response.json().item; pm.expect(i.rateLocked).to.equal(false); pm.expect(Number(i.rate)).to.equal(1450); });'] }),
+  test('Edit quantity recomputes on the server', 'PATCH', '/projects/{{project1}}/boq/{{boqCatalogId}}', { auth: 'engineer1Token', body: { quantity: '20' }, expect: 200,
+    extra: ['pm.test("21 bags x 1450", function () { pm.expect(Number(pm.response.json().item.amount)).to.equal(30450); });'] }),
+  test('Edit BOQ line empty name', 'PATCH', '/projects/{{project1}}/boq/{{boqCatalogId}}', { auth: 'engineer1Token', body: { name: '' }, expect: 400 }),
+  test('Edit BOQ line via another project', 'PATCH', '/projects/{{project2}}/boq/{{boqCatalogId}}', { auth: 'adminToken', body: { quantity: 1 }, expect: 404 }),
+  test('Duplicate BOQ line', 'POST', '/projects/{{project1}}/boq/{{boqCatalogId}}/duplicate', { auth: 'engineer1Token', expect: 201,
+    extra: ['pm.test("manual copy", function () { const i = pm.response.json().item; pm.expect(i.source).to.equal("MANUAL"); pm.expect(i.name).to.include("(copy)"); });', 'pm.collectionVariables.set("boqCopyId", pm.response.json().item.id);'] }),
+  test('Delete duplicated line', 'DELETE', '/projects/{{project1}}/boq/{{boqCopyId}}', { auth: 'engineer1Token', expect: 200 }),
+  test('Delete it again', 'DELETE', '/projects/{{project1}}/boq/{{boqCopyId}}', { auth: 'engineer1Token', expect: 404 }),
+  // Suggested BOQ (project1 has a room, an external wall and columns from folder 15)
+  test('Suggestions preview as CLIENT (read-only)', 'GET', '/projects/{{project1}}/boq/suggestions', { auth: 'client1Token', expect: 200 }),
+  test('Suggestions from walls, rooms and structure', 'GET', '/projects/{{project1}}/boq/suggestions', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("new masonry, paint, approximate steel; priced from the catalog", function () { const plan = pm.response.json().plan; const p = plan.find(function (x) { return x.generationKey === "gen:masonry:bricks"; }); pm.expect(p.action).to.equal("NEW"); pm.expect(p.catalogItemName).to.include("Bricks"); const steel = plan.find(function (x) { return x.generationKey === "gen:steel"; }); pm.expect(steel.isApproximate).to.equal(true); pm.expect(Number(steel.quantity)).to.equal(810); pm.expect(plan.find(function (x) { return x.generationKey === "gen:paint"; }).action).to.equal("NEW"); });'] }),
+  test('Apply suggestions as CLIENT', 'POST', '/projects/{{project1}}/boq/suggestions/apply', { auth: 'client1Token', body: { accept: [] }, expect: 403 }),
+  test('Apply unknown suggestion', 'POST', '/projects/{{project1}}/boq/suggestions/apply', { auth: 'engineer1Token', body: { accept: [{ generationKey: 'gen:nope' }] }, expect: 400 }),
+  test('Apply suggestions (paint quantity edited)', 'POST', '/projects/{{project1}}/boq/suggestions/apply', { auth: 'engineer1Token',
+    body: { accept: [{ generationKey: 'gen:masonry:bricks' }, { generationKey: 'gen:masonry:cement' }, { generationKey: 'gen:masonry:sand' }, { generationKey: 'gen:paint', quantity: '99' }, { generationKey: 'gen:steel' }, { generationKey: 'gen:flooring:tiles' }] }, expect: 200,
+    extra: ['pm.test("six created", function () { pm.expect(pm.response.json().result.created).to.equal(6); });'] }),
+  test('Re-plan: edited paint kept, others unchanged', 'GET', '/projects/{{project1}}/boq/suggestions', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("KEPT / UNCHANGED / NEW", function () { const plan = pm.response.json().plan; const a = function (k) { return plan.find(function (x) { return x.generationKey === k; }).action; }; pm.expect(a("gen:paint")).to.equal("KEPT"); pm.expect(a("gen:masonry:bricks")).to.equal("UNCHANGED"); pm.expect(a("gen:plaster:cement")).to.equal("NEW"); });'] }),
+  test('Editing a generated line marks it overridden', 'GET', '/projects/{{project1}}/boq', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("bricks line found", function () { const i = pm.response.json().items.find(function (x) { return x.generationKey === "gen:masonry:bricks"; }); pm.expect(i.source).to.equal("RULE_GENERATED"); pm.expect(i.isOverridden).to.equal(false); pm.collectionVariables.set("boqBricksId", i.id); });'] }),
+  test('Override bricks quantity', 'PATCH', '/projects/{{project1}}/boq/{{boqBricksId}}', { auth: 'engineer1Token', body: { quantity: 2000 }, expect: 200,
+    extra: ['pm.test("isOverridden", function () { pm.expect(pm.response.json().item.isOverridden).to.equal(true); });'] }),
+  test('Regenerating never touches the overridden line', 'POST', '/projects/{{project1}}/boq/suggestions/apply', { auth: 'engineer1Token', body: { accept: [{ generationKey: 'gen:masonry:bricks' }, { generationKey: 'gen:paint' }] }, expect: 200,
+    extra: ['pm.test("both kept", function () { pm.expect(pm.response.json().result.kept).to.equal(2); });'] }),
+  test('Bricks still at the user quantity', 'GET', '/projects/{{project1}}/boq', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("2000", function () { const i = pm.response.json().items.find(function (x) { return x.id === pm.collectionVariables.get("boqBricksId"); }); pm.expect(Number(i.quantity)).to.equal(2000); });'] }),
+  // Costs
+  test('Costs as other CLIENT', 'GET', '/projects/{{project1}}/costs', { auth: 'client2Token', expect: 404 }),
+  test('Costs as owner CLIENT', 'GET', '/projects/{{project1}}/costs', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("read-only for client", function () { pm.expect(pm.response.json().capabilities.editEstimate).to.equal(false); });'] }),
+  test('Add labor as CLIENT', 'POST', '/projects/{{project1}}/costs/labor', { auth: 'client1Token', body: { phaseId: '{{greyPhaseId}}', trade: 'MASON', workers: 1, dailyWage: 1, days: 1 }, expect: 403 }),
+  test('Add labor fractional workers', 'POST', '/projects/{{project1}}/costs/labor', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', trade: 'MASON', workers: 2.5, dailyWage: 1500, days: 10 }, expect: 400 }),
+  test('Add labor bad trade', 'POST', '/projects/{{project1}}/costs/labor', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', trade: 'WIZARD', workers: 2, dailyWage: 1500, days: 10 }, expect: 400 }),
+  test('Add labor', 'POST', '/projects/{{project1}}/costs/labor', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', trade: 'MASON', description: 'Brickwork', workers: 4, dailyWage: 1500, days: 10 }, expect: 201,
+    extra: ['pm.test("total = 4 x 1500 x 10", function () { pm.expect(Number(pm.response.json().item.total)).to.equal(60000); });', 'pm.collectionVariables.set("laborId", pm.response.json().item.id);'] }),
+  test('Edit labor days', 'PATCH', '/projects/{{project1}}/costs/labor/{{laborId}}', { auth: 'engineer1Token', body: { days: '12.5' }, expect: 200,
+    extra: ['pm.test("total recomputed", function () { pm.expect(Number(pm.response.json().item.total)).to.equal(75000); });'] }),
+  test('Edit labor as unassigned ENGINEER', 'PATCH', '/projects/{{project1}}/costs/labor/{{laborId}}', { auth: 'engineer2Token', body: { days: 1 }, expect: 404 }),
+  test('Add equipment (purchase)', 'POST', '/projects/{{project1}}/costs/equipment', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', name: 'Water pump', mode: 'PURCHASE', quantity: 2, fixedPrice: 18000 }, expect: 201,
+    extra: ['pm.test("2 x 18000", function () { pm.expect(Number(pm.response.json().item.total)).to.equal(36000); });'] }),
+  test('Add equipment (rental)', 'POST', '/projects/{{project1}}/costs/equipment', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', name: 'Concrete mixer', mode: 'RENTAL', quantity: 1, durationDays: 10, dailyRate: 3500 }, expect: 201,
+    extra: ['pm.test("1 x 10 x 3500", function () { pm.expect(Number(pm.response.json().item.total)).to.equal(35000); });', 'pm.collectionVariables.set("equipmentId", pm.response.json().item.id);'] }),
+  test('Delete equipment', 'DELETE', '/projects/{{project1}}/costs/equipment/{{equipmentId}}', { auth: 'engineer1Token', expect: 200 }),
+  test('Add other expense bad category', 'POST', '/projects/{{project1}}/costs/expenses', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', category: 'BRIBES', description: 'X', amount: 1 }, expect: 400 }),
+  test('Add other expense', 'POST', '/projects/{{project1}}/costs/expenses', { auth: 'engineer1Token', body: { phaseId: '{{greyPhaseId}}', category: 'TRANSPORTATION', description: 'Material transport', amount: '25000' }, expect: 201,
+    extra: ['pm.test("transport bucket in totals", function () { pm.expect(Number(pm.response.json().totals.transportTotal)).to.be.at.least(25000); });'] }),
+  test('Set phase allocation', 'PATCH', '/projects/{{project1}}/costs/phases/{{greyPhaseId}}', { auth: 'engineer1Token', body: { allocatedBudget: '400000', status: 'IN_PROGRESS' }, expect: 200 }),
+  test('Set phase status invalid', 'PATCH', '/projects/{{project1}}/costs/phases/{{greyPhaseId}}', { auth: 'engineer1Token', body: { status: 'DONE' }, expect: 400 }),
+  test('Set phase as CLIENT', 'PATCH', '/projects/{{project1}}/costs/phases/{{greyPhaseId}}', { auth: 'client1Token', body: { status: 'COMPLETED' }, expect: 403 }),
+  test('Add custom phase task', 'POST', '/projects/{{project1}}/costs/phases/{{finishPhaseId}}/tasks', { auth: 'engineer1Token', body: { name: 'Solar panels' }, expect: 201,
+    extra: ['pm.collectionVariables.set("taskId", pm.response.json().id);'] }),
+  test('Tick task done', 'PATCH', '/projects/{{project1}}/costs/phases/{{finishPhaseId}}/tasks/{{taskId}}', { auth: 'engineer1Token', body: { isDone: true }, expect: 200 }),
+  test('Delete task', 'DELETE', '/projects/{{project1}}/costs/phases/{{finishPhaseId}}/tasks/{{taskId}}', { auth: 'engineer1Token', expect: 204 }),
+  test('Working totals: contingency applied once', 'GET', '/projects/{{project1}}/boq', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("grand = subtotal + contingency + tax", function () { const t = pm.response.json().totals; const sum = Number(t.subtotal) + Number(t.contingencyAmount) + Number(t.taxAmount); pm.expect(Math.abs(sum - Number(t.grandTotal))).to.be.below(0.01); pm.expect(Math.abs(Number(t.contingencyAmount) - Number(t.subtotal) * Number(t.contingencyPct) / 100)).to.be.below(0.01); });'] }),
+);
+folders.push({ name: '16 BOQ & costs', item: boqItems });
+
+// ---------------------------------------------------------------------------
 // Health
 // ---------------------------------------------------------------------------
 folders.push({

@@ -5,6 +5,8 @@ import ProjectActions from '../components/ProjectActions'
 import StepLand from '../components/estimate/StepLand'
 import StepStructure from '../components/estimate/StepStructure'
 import StepRooms from '../components/estimate/StepRooms'
+import StepBoq from '../components/estimate/StepBoq'
+import StepCosts from '../components/estimate/StepCosts'
 import { AutosaveProvider, useAutosaveRegistry, useEstimateInputs } from '../components/estimate/useEstimate'
 import { SaveStatus } from '../components/estimate/fields'
 import { formatDate, humanize } from '../utils/format'
@@ -63,8 +65,11 @@ function stepDone(n, data) {
   }
 }
 
-function Wizard({ projectId, step, onStepChange, onExit }) {
+function Wizard({ projectId, step, onStepChange, onExit, onProjectChange }) {
   const est = useEstimateInputs(projectId)
+  // Keep the app shell's project label/sidebar in step when opened directly.
+  const loadedProject = est.data?.project
+  useEffect(() => { if (loadedProject) onProjectChange?.(loadedProject) }, [loadedProject, onProjectChange])
   const { flushAll } = useAutosaveRegistry()
   const { toasts, push, dismiss } = useToasts()
   const [saving, setSaving] = useState(false)
@@ -97,6 +102,8 @@ function Wizard({ projectId, step, onStepChange, onExit }) {
     2: <StepLand est={est} canEdit={canEdit} />,
     3: <StepStructure est={est} canEdit={canEdit} />,
     4: <StepRooms est={est} canEdit={canEdit} />,
+    5: <StepBoq projectId={projectId} saveSettings={est.saveSettings} />,
+    6: <StepCosts projectId={projectId} />,
   }[step] || <PendingStep title={current.title} />
 
   return (
@@ -169,7 +176,7 @@ const useAutosaveStatus = () => useContext(StatusContext)
  * the project (the existing create form, minus any budget); afterwards every
  * step autosaves and the user can move freely between steps.
  */
-export default function EstimateWizard({ projectId, step = 1, onStepChange, onProjectCreated, onExit, onOpenBilling }) {
+export default function EstimateWizard({ projectId, step = 1, onStepChange, onProjectCreated, onExit, onOpenBilling, onProjectChange }) {
   const [status, setStatus] = useState('idle')
   useEffect(() => { window.scrollTo(0, 0) }, [step])
 
@@ -196,7 +203,7 @@ export default function EstimateWizard({ projectId, step = 1, onStepChange, onPr
   return (
     <StatusContext.Provider value={{ status }}>
       <AutosaveProvider onStatus={setStatus}>
-        <Wizard projectId={projectId} step={Math.min(Math.max(1, step), STEPS.length)} onStepChange={onStepChange} onExit={onExit} />
+        <Wizard projectId={projectId} step={Math.min(Math.max(1, step), STEPS.length)} onStepChange={onStepChange} onExit={onExit} onProjectChange={onProjectChange} />
       </AutosaveProvider>
     </StatusContext.Provider>
   )

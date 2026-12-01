@@ -242,6 +242,7 @@ function AppContent() {
             step={Number(query.get('step')) || 1}
             onStepChange={(n) => navigate(`/app/projects/${selectedProjectId}/estimate?step=${n}`, { replace: true })}
             onExit={() => handleSelectProject(selectedProjectId, 'estimate')}
+            onProjectChange={setCurrentProject}
           />
         )}
         {view === 'detail' && (

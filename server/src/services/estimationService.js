@@ -294,7 +294,32 @@ async function setProjectPrice(projectId, catalogItemId, price, user) {
   });
 }
 
+/**
+ * Current working totals (what the estimate would be if generated now),
+ * JSON-ready, plus the optional benchmark comparison.
+ */
+async function workingTotals(projectId, db = prisma) {
+  const built = await buildEstimate(projectId, db);
+  if (!built) return null;
+  return { ...totalsJson(built.totals), benchmark: built.benchmark ? require('../utils/audit').jsonSafe(built.benchmark) : null };
+}
+
+/** The first saved input/line moves estimation NOT_STARTED -> DRAFT. */
+async function markDraft(db, projectId) {
+  await db.project.updateMany({ where: { id: projectId, estimationStatus: 'NOT_STARTED' }, data: { estimationStatus: 'DRAFT' } });
+}
+
+/**
+ * Catalog item to price a suggested line: an active item in the same
+ * category with the same unit (standard items preferred over custom ones).
+ */
+async function catalogMatchFor(category, unit, db = prisma) {
+  const items = await db.materialCatalogItem.findMany({ where: { category, isActive: true }, orderBy: [{ isCustom: 'asc' }, { createdAt: 'asc' }] });
+  return items.find((i) => i.unit.toLowerCase() === String(unit).toLowerCase()) || null;
+}
+
 module.exports = {
+  workingTotals, markDraft, catalogMatchFor,
   loadRules, latestVersions, actualSpend, budgetOverview, setClientBudget,
   effectivePrices, repriceLines, loadEstimateInputs, buildEstimate, versionFigures, totalsJson, refreshDraft, priceImpact,
   changeCatalogPrice, setProjectPrice,
