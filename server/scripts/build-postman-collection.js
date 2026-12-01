@@ -995,6 +995,58 @@ versionItems.push(
 folders.push({ name: '17 Estimate versions', item: versionItems });
 
 // ---------------------------------------------------------------------------
+// Actual expenses, budget dashboard, warnings, audit trail
+// ---------------------------------------------------------------------------
+const actualItems = [];
+READ_SCOPE.forEach(([tok, code, label]) => {
+  actualItems.push(test(`Actual expenses as ${label}`, 'GET', '/projects/{{project1}}/actuals', { auth: tok, expect: code }));
+  actualItems.push(test(`Budget dashboard as ${label}`, 'GET', '/projects/{{project1}}/budget/dashboard', { auth: tok, expect: code }));
+});
+actualItems.push(
+  test('Record expense as CLIENT', 'POST', '/projects/{{project1}}/actuals', { auth: 'client1Token', body: { category: 'LABOR', description: 'X', amount: 1, date: '2026-11-01' }, expect: 403 }),
+  test('Record expense bad category', 'POST', '/projects/{{project1}}/actuals', { auth: 'engineer1Token', body: { category: 'BRIBE', description: 'X', amount: 1, date: '2026-11-01' }, expect: 400 }),
+  test('Record expense bad date', 'POST', '/projects/{{project1}}/actuals', { auth: 'engineer1Token', body: { category: 'LABOR', description: 'X', amount: 1, date: 'yesterday' }, expect: 400 }),
+  test('Record expense negative amount', 'POST', '/projects/{{project1}}/actuals', { auth: 'engineer1Token', body: { category: 'LABOR', description: 'X', amount: -1, date: '2026-11-01' }, expect: 400 }),
+  test('Record expense with foreign BOQ line', 'POST', '/projects/{{project1}}/actuals', { auth: 'adminToken', body: { category: 'MATERIAL', description: 'X', amount: 1, date: '2026-11-01', boqItemId: '00000000-0000-4000-8000-999999999999' }, expect: 400 }),
+  test('Record labor 100,000 (grey structure)', 'POST', '/projects/{{project1}}/actuals', { auth: 'engineer1Token', body: { category: 'LABOR', description: 'Mason team wages', amount: '100000', date: '2026-11-01', phaseId: '{{greyPhaseId}}', vendor: 'Site team' }, expect: 201,
+    extra: ['pm.collectionVariables.set("actualId", pm.response.json().id);'] }),
+  test('Dashboard: no warnings yet', 'GET', '/projects/{{project1}}/budget/dashboard', { auth: 'client1Token', expect: 200,
+    extra: ["pm.test(\"warnings none\", function () { const c = pm.response.json().warnings.map(function (w) { return w.code; }).sort(); pm.expect(c).to.eql([]); });", 'pm.test("labor actual by bucket and phase", function () { const b = pm.response.json(); pm.expect(Number(b.actualByBucket.labor)).to.equal(100000); const grey = b.byPhase.find(function (p) { return p.type === "GREY_STRUCTURE"; }); pm.expect(Number(grey.actual)).to.equal(100000); pm.expect(Number(grey.allocatedBudget)).to.equal(400000); pm.expect(b.estimateLabel).to.include("finalized"); pm.expect(Number(b.overview.actual.materialEntries)).to.be.above(0); });'] }),
+  test('Record 300,000 (grey) - client budget 80%+ and phase cap reached', 'POST', '/projects/{{project1}}/actuals', { auth: 'engineer1Token', body: { category: 'OTHER', description: 'Formwork contractor', amount: '300000', date: '2026-11-08', phaseId: '{{greyPhaseId}}' }, expect: 201 }),
+  test('Dashboard: approaching client budget, phase over allocation', 'GET', '/projects/{{project1}}/budget/dashboard', { auth: 'adminToken', expect: 200, extra: ["pm.test(\"warnings CLIENT_BUDGET_APPROACHING, PHASE_OVER_ALLOCATION\", function () { const c = pm.response.json().warnings.map(function (w) { return w.code; }).sort(); pm.expect(c).to.eql([\"CLIENT_BUDGET_APPROACHING\",\"PHASE_OVER_ALLOCATION\"]); });"] }),
+  test('Record 100,000 machinery - client budget exceeded', 'POST', '/projects/{{project1}}/actuals', { auth: 'engineer1Token', body: { category: 'MACHINERY', description: 'Excavator hire', amount: '100000', date: '2026-11-15' }, expect: 201 }),
+  test('Dashboard: client budget exceeded', 'GET', '/projects/{{project1}}/budget/dashboard', { auth: 'adminToken', expect: 200, extra: ["pm.test(\"warnings CLIENT_BUDGET_EXCEEDED, PHASE_OVER_ALLOCATION\", function () { const c = pm.response.json().warnings.map(function (w) { return w.code; }).sort(); pm.expect(c).to.eql([\"CLIENT_BUDGET_EXCEEDED\",\"PHASE_OVER_ALLOCATION\"]); });"] }),
+  test('Record 150,000 transport - approaching the estimate', 'POST', '/projects/{{project1}}/actuals', { auth: 'engineer1Token', body: { category: 'TRANSPORT', description: 'Material transport', amount: '150000', date: '2026-11-20' }, expect: 201 }),
+  test('Dashboard: approaching the estimate', 'GET', '/projects/{{project1}}/budget/dashboard', { auth: 'adminToken', expect: 200, extra: ["pm.test(\"warnings ACTUAL_APPROACHING_ESTIMATE, CLIENT_BUDGET_EXCEEDED, PHASE_OVER_ALLOCATION\", function () { const c = pm.response.json().warnings.map(function (w) { return w.code; }).sort(); pm.expect(c).to.eql([\"ACTUAL_APPROACHING_ESTIMATE\",\"CLIENT_BUDGET_EXCEEDED\",\"PHASE_OVER_ALLOCATION\"]); });"] }),
+  test('Record 150,000 more - estimate exceeded', 'POST', '/projects/{{project1}}/actuals', { auth: 'engineer1Token', body: { category: 'OTHER', description: 'Variation works', amount: '150000', date: '2026-11-25' }, expect: 201,
+    extra: ['pm.collectionVariables.set("actualId2", pm.response.json().id);'] }),
+  test('Dashboard: estimate exceeded', 'GET', '/projects/{{project1}}/budget/dashboard', { auth: 'adminToken', expect: 200,
+    extra: ["pm.test(\"warnings ACTUAL_EXCEEDS_ESTIMATE, CLIENT_BUDGET_EXCEEDED, PHASE_OVER_ALLOCATION\", function () { const c = pm.response.json().warnings.map(function (w) { return w.code; }).sort(); pm.expect(c).to.eql([\"ACTUAL_EXCEEDS_ESTIMATE\",\"CLIENT_BUDGET_EXCEEDED\",\"PHASE_OVER_ALLOCATION\"]); });", 'pm.test("monthly spend present", function () { pm.expect(pm.response.json().monthly.length).to.be.at.least(1); });'] }),
+  test('Cement 1500 -> 1700 moves the estimate by more than 2%', 'PUT', '/catalog/{{cementId}}/price', { auth: 'adminToken', body: { price: 1700 }, expect: 200 }),
+  test('Dashboard: price change warning', 'GET', '/projects/{{project1}}/budget/dashboard', { auth: 'adminToken', expect: 200, extra: ["pm.test(\"warnings ACTUAL_EXCEEDS_ESTIMATE, CLIENT_BUDGET_EXCEEDED, PHASE_OVER_ALLOCATION, PRICE_CHANGE_IMPACT\", function () { const c = pm.response.json().warnings.map(function (w) { return w.code; }).sort(); pm.expect(c).to.eql([\"ACTUAL_EXCEEDS_ESTIMATE\",\"CLIENT_BUDGET_EXCEEDED\",\"PHASE_OVER_ALLOCATION\",\"PRICE_CHANGE_IMPACT\"]); });"] }),
+  // Edits never change a recorded row: void + replacement.
+  test('Edit expense as unassigned ENGINEER', 'PUT', '/projects/{{project1}}/actuals/{{actualId}}', { auth: 'engineer2Token', body: { category: 'LABOR', description: 'X', amount: 1, date: '2026-11-01' }, expect: 404 }),
+  test('Edit expense (void + replace)', 'PUT', '/projects/{{project1}}/actuals/{{actualId}}', { auth: 'engineer1Token', body: { category: 'LABOR', description: 'Mason team wages (corrected)', amount: '90000', date: '2026-11-01', phaseId: '{{greyPhaseId}}' }, expect: 200,
+    extra: ['pm.test("new row points at the old one", function () { const r = pm.response.json(); pm.expect(r.replacesId).to.equal(pm.collectionVariables.get("actualId")); pm.expect(Number(r.amount)).to.equal(90000); });'] }),
+  test('Edit the replaced row again', 'PUT', '/projects/{{project1}}/actuals/{{actualId}}', { auth: 'engineer1Token', body: { category: 'LABOR', description: 'X', amount: 1, date: '2026-11-01' }, expect: 409 }),
+  test('History keeps the original', 'GET', '/projects/{{project1}}/actuals?includeVoided=true', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("original voided, not deleted", function () { const old = pm.response.json().expenses.find(function (e) { return e.id === pm.collectionVariables.get("actualId"); }); pm.expect(old.voidedAt).to.be.a("string"); pm.expect(Number(old.amount)).to.equal(100000); pm.expect(old.voidReason).to.include("Edited"); });'] }),
+  test('Remove expense', 'DELETE', '/projects/{{project1}}/actuals/{{actualId2}}', { auth: 'engineer1Token', body: { reason: 'Duplicate entry' }, expect: 204 }),
+  test('Remove it again', 'DELETE', '/projects/{{project1}}/actuals/{{actualId2}}', { auth: 'engineer1Token', expect: 409 }),
+  test('Active list excludes voided rows', 'GET', '/projects/{{project1}}/actuals', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("no voided rows", function () { pm.response.json().expenses.forEach(function (e) { pm.expect(e.voidedAt).to.equal(null); }); });'] }),
+  // Materials: optional BOQ link; deliveries count as material actuals.
+  test('Material entry with foreign BOQ line', 'POST', '/projects/{{project1}}/materials', { auth: 'engineer1Token', body: { name: 'Cement', category: 'Binder', entryType: 'RECEIVED', quantity: 10, unitCost: 1500, date: '2026-11-02', boqItemId: '00000000-0000-4000-8000-999999999999' }, expect: 400 }),
+  test('Material entry linked to a BOQ line', 'POST', '/projects/{{project1}}/materials', { auth: 'engineer1Token', body: { name: 'OPC cement', category: 'Binder', entryType: 'CONSUMED', quantity: 200, unitCost: 1500, date: '2026-11-02', boqItemId: '{{boqCement}}' }, expect: 201 }),
+  test('Dashboard: materials estimated vs received vs consumed', 'GET', '/projects/{{project1}}/budget/dashboard', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("cement over-consumption flagged", function () { const m = pm.response.json().materials.find(function (x) { return x.category === "CEMENT"; }); pm.expect(m.entriesMatched).to.be.at.least(2); pm.expect(Number(m.consumedQuantity)).to.be.above(Number(m.estimatedQuantity)); pm.expect(Number(m.overConsumption)).to.be.above(0); });'] }),
+  test('Financial audit trail', 'GET', '/projects/{{project1}}/budget/audit', { auth: 'client1Token', expect: 200,
+    extra: [...NO_LEAK, 'pm.test("who/when/old/new for budgets, versions and spend", function () { const types = pm.response.json().map(function (a) { return a.entityType + ":" + a.action; }); pm.expect(types).to.include("EstimateVersion:FINALIZE"); pm.expect(types).to.include("ClientBudget:UPDATE"); pm.expect(types).to.include("ActualExpense:VOID"); pm.expect(types).to.include("BoqItem:UPDATE"); const fin = pm.response.json().find(function (a) { return a.action === "FINALIZE"; }); pm.expect(fin.user).to.equal("Admin User"); });'] }),
+  test('Audit trail as other CLIENT', 'GET', '/projects/{{project1}}/budget/audit', { auth: 'client2Token', expect: 404 }),
+);
+folders.push({ name: '18 Actuals & dashboard', item: actualItems });
+
+// ---------------------------------------------------------------------------
 // Health
 // ---------------------------------------------------------------------------
 folders.push({

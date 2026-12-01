@@ -200,3 +200,14 @@ button.est-stepper__step:hover { border-color: var(--border-hover); color: var(-
 .est-diff__cats { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .est-diff__cats li { display: flex; justify-content: space-between; border-bottom: 1px dashed var(--border); padding: 2px 0; }
 @media (max-width: 900px) { .est-breakdown__grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- Budget dashboard ---- */
+.est-dashboard, .est-overview { display: grid; gap: var(--space-5); }
+.est-warnings { display: grid; gap: var(--space-2); }
+.est-util { display: grid; gap: var(--space-2); justify-items: start; }
+.est-util .ds-progress { width: 100%; height: 12px; }
+.est-util__pct { font-size: 2.5rem; font-weight: 800; line-height: 1; }
+.est-util__split { margin-top: var(--space-4); border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.est-pad { padding: var(--space-3) var(--space-4); margin: 0; }
+.est-voided td { color: var(--text-muted); text-decoration: line-through; }
+.est-voided td:last-child, .est-voided .ds-badge { text-decoration: none; }

@@ -3,6 +3,15 @@ const router = express.Router({ mergeParams: true });
 const prisma = require('../utils/prisma');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { isEngineerAssigned, userHasProjectAccess } = require('../utils/projectAccess');
+const { emitBudgetWarnings } = require('../services/estimationService');
+
+// Optional link to a BOQ line (for estimate vs received vs consumed). It must
+// be a line of the same project. Returns an error message or null.
+async function boqLinkProblem(projectId, boqItemId) {
+  if (boqItemId === undefined || boqItemId === null || boqItemId === '') return null;
+  const line = await prisma.boqItem.findFirst({ where: { id: String(boqItemId), projectId }, select: { id: true } });
+  return line ? null : 'boqItemId must be a BOQ line of this project';
+}
 
 const ENTRY_TYPES = ['RECEIVED', 'CONSUMED'];
 
@@ -20,7 +29,7 @@ function valueProblem(quantity, unitCost, date) {
 router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (req, res) => {
   try {
     const { id: projectId } = req.params;
-    const { name, category, entryType, quantity, unitCost, date } = req.body;
+    const { name, category, entryType, quantity, unitCost, date, boqItemId } = req.body;
 
     if (!name || !category || !entryType || quantity === undefined || unitCost === undefined || !date) {
       return res.status(400).json({ error: 'Missing required fields' });
@@ -38,6 +47,8 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (r
         return res.status(403).json({ error: 'Forbidden: not assigned to this project' });
       }
     }
+    const linkProblem = await boqLinkProblem(projectId, boqItemId);
+    if (linkProblem) return res.status(400).json({ error: linkProblem });
 
     const entry = await prisma.materialEntry.create({
       data: {
@@ -49,10 +60,13 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (r
         unitCost,
         date: new Date(date),
         loggedById: req.user.userId,
+        boqItemId: boqItemId || null,
       },
     });
 
     res.status(201).json(entry);
+    // Deliveries are actual material spend: re-check budget warnings.
+    if (entryType === 'RECEIVED') emitBudgetWarnings(projectId);
   } catch (err) {
     // P2003: an ADMIN posted to a project id that doesn't exist.
     if (err.code === 'P2003') return res.status(404).json({ error: 'Project not found' });
@@ -65,7 +79,7 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (r
 router.put('/:materialId', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (req, res) => {
   try {
     const { id: projectId, materialId } = req.params;
-    const { name, category, entryType, quantity, unitCost, date } = req.body;
+    const { name, category, entryType, quantity, unitCost, date, boqItemId } = req.body;
 
     if (!name || !category || !entryType || quantity === undefined || unitCost === undefined || !date) {
       return res.status(400).json({ error: 'Missing required fields' });
@@ -87,9 +101,13 @@ router.put('/:materialId', authenticateToken, authorizeRole('ADMIN', 'ENGINEER')
     // updateMany + a projectId filter, not update-by-id: an id alone can't
     // confirm the entry actually belongs to *this* project, and a plain
     // update() would happily edit another project's row if the id matched.
+    const linkProblem = await boqLinkProblem(projectId, boqItemId);
+    if (linkProblem) return res.status(400).json({ error: linkProblem });
+
     const { count } = await prisma.materialEntry.updateMany({
       where: { id: materialId, projectId },
-      data: { name, category, entryType, quantity, unitCost, date: new Date(date) },
+      // boqItemId: absent leaves the link alone; null/'' clears it.
+      data: { name, category, entryType, quantity, unitCost, date: new Date(date), ...(boqItemId !== undefined ? { boqItemId: boqItemId || null } : {}) },
     });
 
     if (count === 0) {
@@ -98,6 +116,7 @@ router.put('/:materialId', authenticateToken, authorizeRole('ADMIN', 'ENGINEER')
 
     const entry = await prisma.materialEntry.findUnique({ where: { id: materialId } });
     res.json(entry);
+    emitBudgetWarnings(projectId);
   } catch (err) {
     console.error('Update material entry error:', err);
     res.status(500).json({ error: 'Internal server error' });

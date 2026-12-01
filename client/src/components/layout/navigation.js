@@ -23,6 +23,7 @@ export const PROJECT_SECTIONS = [
   { id: 'attendance', label: 'Attendance', icon: 'user-check', group: 'operations' },
   { id: 'updates', label: 'Site updates', icon: 'clipboard-list', group: 'operations' },
   { id: 'estimate', label: 'Estimate & budget', icon: 'calculator', group: 'estimation' },
+  { id: 'budget', label: 'Budget dashboard', icon: 'gauge', group: 'estimation' },
   { id: 'materials', label: 'Materials', icon: 'package', group: 'resources' },
   { id: 'media', label: 'Media', icon: 'image', group: 'resources' },
   { id: 'chat', label: 'Chat', icon: 'message-square', group: 'collaboration' },

@@ -318,7 +318,145 @@ async function catalogMatchFor(category, unit, db = prisma) {
   return items.find((i) => i.unit.toLowerCase() === String(unit).toLowerCase()) || null;
 }
 
+// ---------------------------------------------------------------------------
+// Actual spend vs estimate (budget dashboard + warnings)
+// ---------------------------------------------------------------------------
+
+const BUCKETS = ['material', 'labor', 'machinery', 'transport', 'other'];
+
+/**
+ * Everything the budget dashboard shows, from two disjoint actual sources
+ * (MaterialEntry RECEIVED x unitCost, and non-voided ActualExpense), compared
+ * with the estimate in force (finalized, else draft, else working totals).
+ */
+async function budgetDashboard(projectId, db = prisma) {
+  const [overview, versions, phases, expenses, entries, boqLines, impact, rules, working] = await Promise.all([
+    budgetOverview(projectId, db),
+    db.estimateVersion.findMany({ where: { projectId }, orderBy: { versionNumber: 'desc' }, select: { id: true, versionNumber: true, status: true, estimatedTotal: true, totals: true, reason: true, createdAt: true, finalizedAt: true } }),
+    db.phase.findMany({ where: { projectId }, orderBy: { sortOrder: 'asc' } }),
+    db.actualExpense.findMany({ where: { projectId, voidedAt: null } }),
+    db.materialEntry.findMany({ where: { projectId }, select: { name: true, category: true, entryType: true, quantity: true, unitCost: true, date: true, boqItemId: true } }),
+    db.boqItem.findMany({ where: { projectId }, select: { id: true, name: true, category: true, unit: true, quantity: true, totalQuantity: true, phaseId: true } }),
+    priceImpact(projectId, db),
+    loadRules(db),
+    workingTotals(projectId, db),
+  ]);
+  if (!overview) return null;
+
+  const source = versions.find((v) => v.status === 'FINALIZED') || versions.find((v) => v.status === 'DRAFT');
+  const estTotals = source ? source.totals : working;
+  const estimateLabel = source ? `v${source.versionNumber} (${source.status.toLowerCase()})` : 'working estimate (not generated)';
+
+  // Actuals by bucket and phase.
+  const actualBucket = Object.fromEntries(BUCKETS.map((b) => [b, E.d(0)]));
+  const actualPhase = new Map(phases.map((p) => [p.id, E.d(0)]));
+  let unassigned = E.d(0);
+  const monthly = new Map();
+  const addMonth = (date, amount) => {
+    const key = new Date(date).toISOString().slice(0, 7);
+    monthly.set(key, (monthly.get(key) || E.d(0)).plus(amount));
+  };
+  const lineById = new Map(boqLines.map((l) => [l.id, l]));
+  for (const x of expenses) {
+    const amount = E.d(x.amount);
+    actualBucket[E.categories.bucketOfActual(x.category)] = actualBucket[E.categories.bucketOfActual(x.category)].plus(amount);
+    if (x.phaseId && actualPhase.has(x.phaseId)) actualPhase.set(x.phaseId, actualPhase.get(x.phaseId).plus(amount));
+    else unassigned = unassigned.plus(amount);
+    addMonth(x.date, amount);
+  }
+  for (const m of entries) {
+    if (m.entryType !== 'RECEIVED') continue;
+    const amount = E.money(E.d(m.quantity).times(E.d(m.unitCost)));
+    actualBucket.material = actualBucket.material.plus(amount);
+    const phaseId = m.boqItemId ? lineById.get(m.boqItemId)?.phaseId : null;
+    if (phaseId && actualPhase.has(phaseId)) actualPhase.set(phaseId, actualPhase.get(phaseId).plus(amount));
+    else unassigned = unassigned.plus(amount);
+    addMonth(m.date, amount);
+  }
+
+  const estPhase = new Map((estTotals?.byPhase || []).map((p) => [p.type, p]));
+  const byPhase = phases.map((p) => ({
+    phaseId: p.id,
+    type: p.type,
+    name: p.name,
+    status: p.status,
+    estimated: estPhase.get(p.type)?.total ?? '0',
+    actual: E.s(E.money(actualPhase.get(p.id))),
+    allocatedBudget: E.s(p.allocatedBudget),
+  }));
+  const estBucket = { material: estTotals?.materialTotal, labor: estTotals?.laborTotal, machinery: estTotals?.machineryTotal, transport: estTotals?.transportTotal, other: estTotals?.otherTotal };
+  const byCategory = BUCKETS.map((b) => ({ bucket: b, estimated: estBucket[b] ?? '0', actual: E.s(E.money(actualBucket[b])) }));
+
+  // Estimated vs received vs consumed per BOQ material category. Entries are
+  // matched by their BOQ link, else by name containing the category word
+  // (e.g. "Cement", "Steel Rebar") - shown as such in the UI.
+  const materialCats = [...new Set(boqLines.map((l) => l.category))].filter((c) => E.categories.bucketOfCategory(c) === 'material');
+  const materials = materialCats.map((cat) => {
+    const lines = boqLines.filter((l) => l.category === cat);
+    const word = cat.toLowerCase().replace(/_/g, ' ').replace(/s$/, '');
+    const matched = entries.filter((m) => (m.boqItemId ? lineById.get(m.boqItemId)?.category === cat : String(m.name).toLowerCase().includes(word)));
+    const sumQ = (type) => E.sum(matched.filter((m) => m.entryType === type).map((m) => m.quantity));
+    const required = E.sum(lines.map((l) => l.quantity));
+    const estimated = E.sum(lines.map((l) => l.totalQuantity));
+    const received = sumQ('RECEIVED');
+    const consumed = sumQ('CONSUMED');
+    const over = E.maxZero(consumed.minus(estimated));
+    return {
+      category: cat,
+      unit: [...new Set(lines.map((l) => l.unit))].join(' / '),
+      requiredQuantity: E.s(E.qty(required)),
+      estimatedQuantity: E.s(E.qty(estimated)),
+      receivedQuantity: E.s(E.qty(received)),
+      consumedQuantity: E.s(E.qty(consumed)),
+      overConsumption: E.s(E.qty(over)),
+      // Only meaningful once consumption has reached the required quantity;
+      // before that the material is simply still being used.
+      actualWastagePct: required.isZero() || consumed.lessThan(required) ? null : E.s(E.percent(consumed.minus(required), required)),
+      plannedWastagePct: required.isZero() ? null : E.s(E.percent(estimated.minus(required), required)),
+      discrepancy: consumed.greaterThan(received),
+      entriesMatched: matched.length,
+    };
+  });
+
+  const warnings = E.budgetWarnings({
+    estimatedTotal: overview.estimatedTotal,
+    clientBudget: overview.clientBudget,
+    actualTotal: overview.actualTotal,
+    phases: byPhase.map((p) => ({ name: p.name, allocatedBudget: p.allocatedBudget, actual: p.actual })),
+    priceImpactPct: impact?.pct ?? null,
+  }, rules);
+
+  return {
+    overview,
+    estimateLabel,
+    actualByBucket: Object.fromEntries(BUCKETS.map((b) => [b, E.s(E.money(actualBucket[b]))])),
+    unassignedActual: E.s(E.money(unassigned)),
+    byPhase,
+    byCategory,
+    materials,
+    monthly: [...monthly.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, amount]) => ({ month, amount: E.s(E.money(amount)) })),
+    versions: versions.map(({ totals, ...v }) => ({ ...v, estimatedTotal: E.s(v.estimatedTotal) })),
+    priceImpact: impact,
+    warnings,
+    thresholds: { approachingPct: E.s(rules.get('WARN_APPROACHING_PCT')), exceededPct: E.s(rules.get('WARN_EXCEEDED_PCT')), priceChangePct: E.s(rules.get('WARN_PRICE_CHANGE_PCT')) },
+  };
+}
+
+/**
+ * Re-evaluates warnings after spend changes and pushes them to everyone in
+ * the project's socket room. Fire-and-forget: never fails the request.
+ */
+function emitBudgetWarnings(projectId) {
+  budgetDashboard(projectId)
+    .then((dash) => {
+      const io = require('../sockets/io').getIO();
+      if (dash && io) io.to(`project:${projectId}`).emit('budget:warnings', { projectId, warnings: dash.warnings });
+    })
+    .catch((err) => console.error('Budget warning emit error:', err.message));
+}
+
 module.exports = {
+  budgetDashboard, emitBudgetWarnings,
   workingTotals, markDraft, catalogMatchFor,
   loadRules, latestVersions, actualSpend, budgetOverview, setClientBudget,
   effectivePrices, repriceLines, loadEstimateInputs, buildEstimate, versionFigures, totalsJson, refreshDraft, priceImpact,

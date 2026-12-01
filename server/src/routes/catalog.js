@@ -4,7 +4,7 @@ const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { can } = require('../utils/estimationPermissions');
 const { audit } = require('../utils/audit');
-const { changeCatalogPrice } = require('../services/estimationService');
+const { changeCatalogPrice, emitBudgetWarnings } = require('../services/estimationService');
 const { STANDARD_CATEGORIES } = require('../services/estimation/categories');
 
 // The material catalog is company-wide (not project-scoped): every signed-in
@@ -111,6 +111,8 @@ router.put('/:itemId/price', requirePriceEditor, async (req, res) => {
     const reason = req.body?.reason ? text(req.body.reason, 300) : null;
     const result = await changeCatalogPrice(req.params.itemId, { price, reason }, req.user);
     if (!result) return res.status(404).json({ error: 'Material not found' });
+    // A price change can trip the "estimate moved by more than X%" warning.
+    for (const p of result.projects || []) emitBudgetWarnings(p.projectId);
     res.json({
       item: result.item,
       unchanged: result.unchanged,

@@ -3,7 +3,7 @@ const router = express.Router({ mergeParams: true });
 const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { requireProjectCapability, capabilitiesFor } = require('../utils/estimationPermissions');
-const { budgetOverview, setClientBudget } = require('../services/estimationService');
+const { budgetOverview, setClientBudget, budgetDashboard } = require('../services/estimationService');
 
 // Largest amount a Decimal(16,2) column holds.
 const MAX_AMOUNT = 99999999999999;
@@ -57,6 +57,34 @@ router.get('/client/history', authenticateToken, requireProjectCapability('viewE
     res.json(entries.map((e) => ({ ...e, setBy: e.setById ? byId.get(e.setById) || null : null })));
   } catch (err) {
     console.error('Client budget history error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/projects/:id/budget/dashboard - estimate vs client budget vs
+// actuals by phase/category/month, per-material estimate vs received vs
+// consumed, version timeline and warnings.
+router.get('/dashboard', authenticateToken, requireProjectCapability('viewEstimate'), async (req, res) => {
+  try {
+    const dash = await budgetDashboard(req.params.id);
+    if (!dash) return res.status(404).json({ error: 'Project not found' });
+    res.json({ ...dash, capabilities: capabilitiesFor(req.user) });
+  } catch (err) {
+    console.error('Budget dashboard error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/projects/:id/budget/audit - the financial audit trail, newest first.
+router.get('/audit', authenticateToken, requireProjectCapability('viewEstimate'), async (req, res) => {
+  try {
+    const rows = await prisma.auditLog.findMany({ where: { projectId: req.params.id }, orderBy: { createdAt: 'desc' }, take: 200 });
+    const ids = [...new Set(rows.map((r) => r.userId).filter(Boolean))];
+    const users = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+    const byId = new Map(users.map((u) => [u.id, u.name]));
+    res.json(rows.map((r) => ({ ...r, user: byId.get(r.userId) || null })));
+  } catch (err) {
+    console.error('Audit log error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

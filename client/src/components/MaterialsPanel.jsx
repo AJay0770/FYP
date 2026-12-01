@@ -11,7 +11,7 @@ const ENTRY_TYPE_OPTIONS = [
   { value: 'CONSUMED', label: 'Consumed' },
 ]
 
-const EMPTY_FORM = { name: '', category: '', entryType: 'RECEIVED', quantity: '', unitCost: '', date: '' }
+const EMPTY_FORM = { name: '', category: '', entryType: 'RECEIVED', quantity: '', unitCost: '', date: '', boqItemId: '' }
 
 // Display filters on the loaded entries (no extra requests).
 const ENTRY_FILTERS = [
@@ -39,6 +39,8 @@ export default function MaterialsPanel({ projectId }) {
   const [deletingId, setDeletingId] = useState(null)
   const [typeFilter, setTypeFilter] = useState('ALL')
   const [query, setQuery] = useState('')
+  // BOQ lines to link an entry to (estimate vs received vs consumed).
+  const [boqLines, setBoqLines] = useState([])
 
   const load = async () => {
     setLoading(true)
@@ -50,6 +52,8 @@ export default function MaterialsPanel({ projectId }) {
       ])
       setSummary(summaryRes.data)
       setEntries(entriesRes.data)
+      // Optional; the panel works without it (e.g. no estimate yet).
+      api.get(`/projects/${projectId}/boq`).then((r) => setBoqLines(r.data.items.filter((i) => !['LABOR', 'MACHINERY', 'TRANSPORT', 'OTHER', 'EARTHWORK'].includes(i.category)))).catch(() => setBoqLines([]))
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to load materials')
     } finally {
@@ -78,6 +82,7 @@ export default function MaterialsPanel({ projectId }) {
       quantity: String(entry.quantity),
       unitCost: String(entry.unitCost),
       date: new Date(entry.date).toISOString().slice(0, 10),
+      boqItemId: entry.boqItemId || '',
     })
     setFormError('')
     setFormOpen(true)
@@ -99,6 +104,7 @@ export default function MaterialsPanel({ projectId }) {
       quantity: Number(form.quantity),
       unitCost: Number(form.unitCost),
       date: form.date,
+      boqItemId: form.boqItemId || null,
     }
 
     setSaving(true)
@@ -371,6 +377,18 @@ export default function MaterialsPanel({ projectId }) {
             onChange={(e) => setForm({ ...form, date: e.target.value })}
             required
           />
+          {boqLines.length > 0 && (
+            <Select
+              label="BOQ line (optional)"
+              value={form.boqItemId}
+              onChange={(e) => setForm({ ...form, boqItemId: e.target.value })}
+              hint="Links this entry to the estimate for estimated vs received vs consumed."
+            >
+              <option value="">Not linked (matched by name)</option>
+              {boqLines.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </Select>
+          )}
+          <p className="ds-caption">Received entries (quantity × unit cost) count as actual material spend on the budget dashboard - don't also record them as an expense.</p>
         </form>
       </Modal>
     </div>

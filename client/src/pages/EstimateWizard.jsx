@@ -62,7 +62,7 @@ function stepDone(n, data) {
   }
 }
 
-function Wizard({ projectId, step, onStepChange, onExit, onProjectChange }) {
+function Wizard({ projectId, step, onStepChange, onExit, onProjectChange, onOpenDashboard }) {
   const est = useEstimateInputs(projectId)
   // Keep the app shell's project label/sidebar in step when opened directly.
   const loadedProject = est.data?.project
@@ -103,7 +103,7 @@ function Wizard({ projectId, step, onStepChange, onExit, onProjectChange }) {
     6: <StepCosts projectId={projectId} />,
     7: <StepEstimate projectId={projectId} saveSettings={est.saveSettings} onChanged={est.reload} />,
     8: <StepClientBudget projectId={projectId} />,
-    9: <StepSummary projectId={projectId} onOpenDashboard={onExit} />,
+    9: <StepSummary projectId={projectId} onOpenDashboard={onOpenDashboard || onExit} />,
   }[step]
 
   return (
@@ -176,7 +176,7 @@ const useAutosaveStatus = () => useContext(StatusContext)
  * the project (the existing create form, minus any budget); afterwards every
  * step autosaves and the user can move freely between steps.
  */
-export default function EstimateWizard({ projectId, step = 1, onStepChange, onProjectCreated, onExit, onOpenBilling, onProjectChange }) {
+export default function EstimateWizard({ projectId, step = 1, onStepChange, onProjectCreated, onExit, onOpenBilling, onProjectChange, onOpenDashboard }) {
   const [status, setStatus] = useState('idle')
   useEffect(() => { window.scrollTo(0, 0) }, [step])
 
@@ -203,7 +203,7 @@ export default function EstimateWizard({ projectId, step = 1, onStepChange, onPr
   return (
     <StatusContext.Provider value={{ status }}>
       <AutosaveProvider onStatus={setStatus}>
-        <Wizard projectId={projectId} step={Math.min(Math.max(1, step), STEPS.length)} onStepChange={onStepChange} onExit={onExit} onProjectChange={onProjectChange} />
+        <Wizard projectId={projectId} step={Math.min(Math.max(1, step), STEPS.length)} onStepChange={onStepChange} onExit={onExit} onProjectChange={onProjectChange} onOpenDashboard={onOpenDashboard} />
       </AutosaveProvider>
     </StatusContext.Provider>
   )

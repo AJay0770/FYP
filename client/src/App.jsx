@@ -243,6 +243,7 @@ function AppContent() {
             onStepChange={(n) => navigate(`/app/projects/${selectedProjectId}/estimate?step=${n}`, { replace: true })}
             onExit={() => handleSelectProject(selectedProjectId, 'estimate')}
             onProjectChange={setCurrentProject}
+            onOpenDashboard={() => handleSelectProject(selectedProjectId, 'budget')}
           />
         )}
         {view === 'detail' && (

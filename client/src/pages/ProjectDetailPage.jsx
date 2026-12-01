@@ -18,6 +18,7 @@ import ProjectStatusControl from '../components/ProjectStatusControl'
 import ProjectEngineers from '../components/ProjectEngineers'
 import ProjectActions from '../components/ProjectActions'
 import EstimateOverview from '../components/estimate/EstimateOverview'
+import BudgetDashboard from '../components/estimate/BudgetDashboard'
 import { groupLabel, sectionMeta } from '../components/layout/navigation'
 
 /**
@@ -176,6 +177,10 @@ export default function ProjectDetailPage({ projectId, section = 'overview', onO
 
       <section hidden={!shows('estimate')} aria-label="Estimate and budget">
         <EstimateOverview projectId={projectId} project={project} onOpenEstimate={onOpenEstimate} refreshKey={shows('estimate')} />
+      </section>
+
+      <section hidden={!shows('budget')} aria-label="Budget dashboard">
+        <BudgetDashboard projectId={projectId} visible={shows('budget')} />
       </section>
 
       <section hidden={!shows('materials')} aria-label="Materials">
