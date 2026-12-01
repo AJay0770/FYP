@@ -14,5 +14,6 @@ module.exports = {
   ...require('./budget'),
   ...require('./diff'),
   ...require('./suggest'),
+  ...require('./snapshot'),
   categories: require('./categories'),
 };

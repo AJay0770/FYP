@@ -39,6 +39,31 @@ export const formatPKRCompact = (value) => {
   return n === null ? '—' : PKR_COMPACT.format(n)
 }
 
+/** "+Rs 10,200" / "−Rs 3,000" - for differences between budgets or versions. */
+export const formatSignedPKR = (value) => {
+  const n = toNumber(value)
+  if (n === null) return '—'
+  if (n === 0) return PKR.format(0)
+  return `${n > 0 ? '+' : '−'}${PKR.format(Math.abs(n))}`
+}
+
+/** "7.1%" / "+7.1%" (signed when asked). */
+export const formatPct = (value, { signed = false } = {}) => {
+  const n = toNumber(value)
+  if (n === null) return '—'
+  const t = `${Math.abs(n).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`
+  return signed ? `${n > 0 ? '+' : n < 0 ? '−' : ''}${t}` : (n < 0 ? `−${t}` : t)
+}
+
+/** Quantities: up to 3 decimals, thousands separators. */
+export const formatQty = (value) => {
+  const n = toNumber(value)
+  return n === null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: 3 })
+}
+
+/** "PLUMBING_FITTINGS" -> "Plumbing fittings" */
+export const humanize = (value) => (value || '').toLowerCase().replace(/_/g, ' ').replace(/^w/, (c) => c.toUpperCase())
+
 export const formatInt = (value) => {
   const n = toNumber(value)
   return n === null ? '—' : INT.format(n)

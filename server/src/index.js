@@ -57,6 +57,11 @@ app.use('/api/projects/:id/analytics', require('./routes/analytics'));
 app.use('/api/projects/:id/reports', require('./routes/reports'));
 app.use('/api/projects/:id/media', require('./routes/media'));
 app.use('/api/projects/:id/budget', require('./routes/budget'));
+app.use('/api/projects/:id/prices', require('./routes/projectPrices'));
+
+// Company-wide material catalog (prices + history).
+app.use('/api/catalog', require('./routes/catalog'));
+app.use('/api/estimation-rules', require('./routes/estimationRules'));
 
 // Camera streaming/recording are addressed by camera id, not nested under project.
 app.use('/api/cameras', require('./routes/cameraStream'));

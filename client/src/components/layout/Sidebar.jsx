@@ -63,6 +63,9 @@ export default function Sidebar({ user, view, section, project, collapsed, onTog
           {canCreateProject(user) && (
             <NavItem icon="plus" label="New project" collapsed={rail} active={view === 'create'} onClick={() => go({ view: 'create' })} />
           )}
+          {canCreateProject(user) && (
+            <NavItem icon="tag" label="Material catalog" collapsed={rail} active={view === 'catalog'} onClick={() => go({ view: 'catalog' })} />
+          )}
         </ul>
 
         {project && (
@@ -115,6 +118,7 @@ export default function Sidebar({ user, view, section, project, collapsed, onTog
             <NavHeading>Administration</NavHeading>
             <ul className="nav-list">
               <NavItem icon="users" label="Team" collapsed={rail} active={view === 'users'} onClick={() => go({ view: 'users' })} />
+              <NavItem icon="sliders-horizontal" label="Estimation rules" collapsed={rail} active={view === 'rules'} onClick={() => go({ view: 'rules' })} />
               <NavItem icon="credit-card" label="Billing & plan" collapsed={rail} active={view === 'billing'} onClick={() => go({ view: 'billing' })} />
               {/* Design system: ADMIN only (the route is guarded by RoleRoute too). */}
               <NavItem icon="palette" label="Design system" collapsed={rail} active={view === 'gallery'} onClick={() => go({ view: 'gallery' })} />

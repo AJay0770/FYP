@@ -13,6 +13,8 @@ import ProjectDetailPage from './pages/ProjectDetailPage'
 import NewProjectPage from './pages/NewProjectPage'
 import BillingPage from './pages/BillingPage'
 import TeamPage from './pages/TeamPage'
+import CatalogPage from './pages/CatalogPage'
+import EstimationRulesPage from './pages/EstimationRulesPage'
 import RoleRoute from './components/auth/RoleRoute'
 import MediaBanner from './components/MediaBanner'
 import AppShell from './components/layout/AppShell'
@@ -33,6 +35,8 @@ const VIEW_PATHS = {
   create: '/app/projects/new',
   billing: '/app/billing',
   users: '/app/team',
+  catalog: '/app/catalog',
+  rules: '/app/estimation-rules',
   gallery: '/app/design-system',
 }
 
@@ -180,6 +184,8 @@ function AppContent() {
     users: [{ label: 'Administration' }, { label: 'Team' }],
     billing: [{ label: 'Administration' }, { label: 'Billing & plan' }],
     gallery: [{ label: 'Administration' }, { label: 'Design system' }],
+    catalog: [{ label: 'Material catalog' }],
+    rules: [{ label: 'Administration' }, { label: 'Estimation rules' }],
   }[view]
 
   return (
@@ -233,6 +239,8 @@ function AppContent() {
         )}
         {view === 'billing' && <RoleRoute allowedRoles={['ADMIN']} onBack={goDashboard}><BillingPage /></RoleRoute>}
         {view === 'users' && <RoleRoute allowedRoles={['ADMIN']} onBack={goDashboard}><TeamPage /></RoleRoute>}
+        {view === 'catalog' && <RoleRoute allowedRoles={['ADMIN', 'ENGINEER']} onBack={goDashboard}><CatalogPage /></RoleRoute>}
+        {view === 'rules' && <RoleRoute allowedRoles={['ADMIN']} onBack={goDashboard}><EstimationRulesPage /></RoleRoute>}
         {view === 'gallery' && (
           <RoleRoute allowedRoles={['ADMIN']} onBack={goDashboard}>
             <Suspense fallback={<Spinner size={24} label="Loading" />}>

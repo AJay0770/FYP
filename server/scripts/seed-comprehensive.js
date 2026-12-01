@@ -33,6 +33,7 @@ const ID = {
   invited: '00000000-0000-4000-8000-000000000009',
   invitedExpired: '00000000-0000-4000-8000-000000000010',
   deactivatable: '00000000-0000-4000-8000-000000000011',
+  boqCement: '00000000-0000-4000-8000-000000000501',
 };
 
 const PASSWORD = 'password123';
@@ -156,6 +157,20 @@ async function main() {
   await ensureEstimationDefaults(prisma);
   await ensureProjectPhases(prisma, ID.project1);
   await ensureProjectPhases(prisma, ID.project2);
+
+  // One BOQ line on project1 that follows the catalog cement price, so the
+  // e2e suite can check price changes re-price working (draft) lines.
+  const cement = await prisma.materialCatalogItem.findFirst({ where: { category: 'CEMENT' } });
+  const grey = await prisma.phase.findFirst({ where: { projectId: ID.project1, type: 'GREY_STRUCTURE' } });
+  const { boqLine } = require('../src/services/estimation');
+  const line = boqLine({ quantity: 100, wastagePct: 2, rate: cement.currentPrice });
+  await prisma.boqItem.create({
+    data: {
+      id: ID.boqCement, projectId: ID.project1, phaseId: grey.id, category: 'CEMENT', name: 'Cement - test line', unit: 'bag',
+      quantity: 100, wastagePct: 2, totalQuantity: line.totalQuantity, rate: cement.currentPrice, amount: line.amount,
+      catalogItemId: cement.id, source: 'MANUAL',
+    },
+  });
 
   console.log('Creating site updates...');
   // Explicit, distinct createdAt values. createMany() would stamp every row with

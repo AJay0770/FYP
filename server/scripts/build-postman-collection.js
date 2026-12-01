@@ -750,6 +750,60 @@ budgetItems.push(
 folders.push({ name: '13 Budget', item: budgetItems });
 
 // ---------------------------------------------------------------------------
+// Material catalog, price history, project price overrides, estimation rules
+// ---------------------------------------------------------------------------
+const catalogItems = [
+  test('Catalog as ADMIN', 'GET', '/catalog', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("seeded sample catalog", function () { const c = pm.response.json(); pm.expect(c.length).to.be.at.least(20); const cement = c.find(function (i) { return i.category === "CEMENT"; }); pm.collectionVariables.set("cementId", cement.id); pm.expect(Number(cement.currentPrice)).to.equal(1400); });'] }),
+  test('Catalog as CLIENT (read-only)', 'GET', '/catalog?q=cement', { auth: 'client1Token', expect: 200 }),
+  test('Catalog unauthenticated', 'GET', '/catalog', { expect: 401 }),
+  test('Catalog categories', 'GET', '/catalog/categories', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("standard categories listed", function () { pm.expect(pm.response.json().standard).to.include.members(["BRICKS","CEMENT","LABOR","MACHINERY"]); });'] }),
+  test('Add custom material as CLIENT', 'POST', '/catalog', { auth: 'client1Token', body: { name: 'X', category: 'OTHER', unit: 'nos', currentPrice: 1 }, expect: 403 }),
+  test('Add custom material invalid', 'POST', '/catalog', { auth: 'engineer1Token', body: { name: 'Marble', category: 'MARBLE', unit: 'sqft', currentPrice: -1 }, expect: 400 }),
+  test('Add custom material as ENGINEER', 'POST', '/catalog', { auth: 'engineer1Token', body: { name: 'Marble (Ziarat white) {{$timestamp}}', category: 'Marble', unit: 'sqft', currentPrice: '650', supplier: 'Local quarry' }, expect: 201,
+    extra: ['pm.test("custom, category normalised", function () { const i = pm.response.json(); pm.expect(i.isCustom).to.equal(true); pm.expect(i.category).to.equal("MARBLE"); });', 'pm.collectionVariables.set("customMaterialId", pm.response.json().id);'] }),
+  test('Add duplicate material', 'POST', '/catalog', { auth: 'engineer1Token', body: { name: 'Cement (50 kg bag)', category: 'CEMENT', unit: 'bag', currentPrice: 1 }, expect: 409 }),
+  test('Edit material price via PATCH is refused', 'PATCH', '/catalog/{{customMaterialId}}', { auth: 'engineer1Token', body: { currentPrice: 1 }, expect: 400 }),
+  test('Edit material supplier', 'PATCH', '/catalog/{{customMaterialId}}', { auth: 'engineer1Token', body: { supplier: 'New supplier' }, expect: 200 }),
+  test('Change price as CLIENT', 'PUT', '/catalog/{{cementId}}/price', { auth: 'client1Token', body: { price: 1500 }, expect: 403 }),
+  test('Change price invalid', 'PUT', '/catalog/{{cementId}}/price', { auth: 'engineer1Token', body: { price: 'cheap' }, expect: 400 }),
+  test('Change price unknown material', 'PUT', '/catalog/00000000-0000-4000-8000-999999999999/price', { auth: 'engineer1Token', body: { price: 10 }, expect: 404 }),
+  test('Change cement price 1400 -> 1450', 'PUT', '/catalog/{{cementId}}/price', { auth: 'engineer1Token', body: { price: 1450, reason: 'Postman' }, expect: 200,
+    extra: ['pm.test("previous vs new, project draft line re-priced", function () { const b = pm.response.json(); pm.expect(Number(b.previousPrice)).to.equal(1400); pm.expect(Number(b.newPrice)).to.equal(1450); const p = b.projects.find(function (x) { return x.projectId === pm.variables.get("project1"); }); pm.expect(p.linesChanged).to.equal(1); });'] }),
+  test('Same price again is a no-op', 'PUT', '/catalog/{{cementId}}/price', { auth: 'engineer1Token', body: { price: '1450.00' }, expect: 200,
+    extra: ['pm.test("unchanged", function () { pm.expect(pm.response.json().unchanged).to.equal(true); });'] }),
+  test('Price history records the change', 'GET', '/catalog/{{cementId}}/history', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("one history row with who and why", function () { const h = pm.response.json().history; pm.expect(h.length).to.equal(1); pm.expect(Number(h[0].oldPrice)).to.equal(1400); pm.expect(Number(h[0].newPrice)).to.equal(1450); pm.expect(h[0].changedBy).to.equal("Engineer One"); pm.expect(h[0].reason).to.equal("Postman"); });'] }),
+  test('Project prices as owner CLIENT', 'GET', '/projects/{{project1}}/prices', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("cement follows the catalog", function () { const c = pm.response.json().find(function (i) { return i.id === pm.collectionVariables.get("cementId"); }); pm.expect(c.priceSource).to.equal("CATALOG"); pm.expect(Number(c.effectivePrice)).to.equal(1450); });'] }),
+  test('Project prices as other CLIENT', 'GET', '/projects/{{project1}}/prices', { auth: 'client2Token', expect: 404 }),
+  test('Override price as CLIENT', 'PUT', '/projects/{{project1}}/prices/{{cementId}}', { auth: 'client1Token', body: { price: 1300 }, expect: 403 }),
+  test('Override price as unassigned ENGINEER', 'PUT', '/projects/{{project1}}/prices/{{cementId}}', { auth: 'engineer2Token', body: { price: 1300 }, expect: 404 }),
+  test('Override price invalid', 'PUT', '/projects/{{project1}}/prices/{{cementId}}', { auth: 'engineer1Token', body: { price: -3 }, expect: 400 }),
+  test('Override cement price for project1', 'PUT', '/projects/{{project1}}/prices/{{cementId}}', { auth: 'engineer1Token', body: { price: 1380 }, expect: 200,
+    extra: ['pm.test("the project line is re-priced", function () { pm.expect(pm.response.json().linesChanged).to.equal(1); });'] }),
+  test('Override does not change the global price', 'GET', '/catalog?q=Cement', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("catalog still 1450", function () { const c = pm.response.json().find(function (i) { return i.id === pm.collectionVariables.get("cementId"); }); pm.expect(Number(c.currentPrice)).to.equal(1450); });'] }),
+  test('Project prices show the override', 'GET', '/projects/{{project1}}/prices', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("override applies", function () { const c = pm.response.json().find(function (i) { return i.id === pm.collectionVariables.get("cementId"); }); pm.expect(c.priceSource).to.equal("OVERRIDE"); pm.expect(Number(c.effectivePrice)).to.equal(1380); });'] }),
+  test('Remove the project override', 'DELETE', '/projects/{{project1}}/prices/{{cementId}}', { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("line back on the catalog price", function () { pm.expect(pm.response.json().linesChanged).to.equal(1); });'] }),
+  test('Price impact with nothing finalized', 'GET', '/projects/{{project1}}/prices/impact', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("null impact", function () { pm.expect(pm.response.json().impact).to.equal(null); });'] }),
+  test('Estimation rules as CLIENT', 'GET', '/estimation-rules', { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("rules listed, client cannot edit", function () { const b = pm.response.json(); pm.expect(b.rules.length).to.be.at.least(40); pm.expect(b.canEdit).to.equal(false); });'] }),
+  test('Edit rule as ENGINEER', 'PUT', '/estimation-rules/SQFT_PER_MARLA', { auth: 'engineer1Token', body: { value: 225 }, expect: 403 }),
+  test('Edit rule invalid value', 'PUT', '/estimation-rules/SQFT_PER_MARLA', { auth: 'adminToken', body: { value: 'big' }, expect: 400 }),
+  test('Edit divisor rule to zero', 'PUT', '/estimation-rules/PAINT_COVERAGE_SQFT_PER_LITRE', { auth: 'adminToken', body: { value: 0 }, expect: 400 }),
+  test('Edit unknown rule', 'PUT', '/estimation-rules/NOPE', { auth: 'adminToken', body: { value: 1 }, expect: 404 }),
+  test('Edit rule as ADMIN', 'PUT', '/estimation-rules/SQFT_PER_MARLA', { auth: 'adminToken', body: { value: 225 }, expect: 200,
+    extra: ['pm.test("saved", function () { pm.expect(Number(pm.response.json().value)).to.equal(225); });'] }),
+  test('Restore rule as ADMIN', 'PUT', '/estimation-rules/SQFT_PER_MARLA', { auth: 'adminToken', body: { value: '272.25' }, expect: 200 }),
+];
+folders.push({ name: '14 Catalog & prices', item: catalogItems });
+
+// ---------------------------------------------------------------------------
 // Health
 // ---------------------------------------------------------------------------
 folders.push({

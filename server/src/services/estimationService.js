@@ -88,4 +88,214 @@ async function setClientBudget(projectId, { amount, notes }, user) {
   });
 }
 
-module.exports = { loadRules, latestVersions, actualSpend, budgetOverview, setClientBudget };
+// ---------------------------------------------------------------------------
+// Prices
+// ---------------------------------------------------------------------------
+
+/**
+ * Effective unit price per catalog item for a project: the project's own
+ * override if it has one, else the global catalog price.
+ * Returns Map itemId -> { price: Decimal, source: 'OVERRIDE' | 'CATALOG' }.
+ */
+async function effectivePrices(projectId, db = prisma, itemIds = null) {
+  const where = itemIds ? { id: { in: itemIds } } : {};
+  const [items, overrides] = await Promise.all([
+    db.materialCatalogItem.findMany({ where, select: { id: true, currentPrice: true } }),
+    db.projectMaterialPrice.findMany({ where: { projectId, ...(itemIds ? { catalogItemId: { in: itemIds } } : {}) }, select: { catalogItemId: true, price: true } }),
+  ]);
+  const map = new Map(items.map((i) => [i.id, { price: E.d(i.currentPrice), source: 'CATALOG' }]));
+  for (const o of overrides) map.set(o.catalogItemId, { price: E.d(o.price), source: 'OVERRIDE' });
+  return map;
+}
+
+const priceMapOf = (eff) => new Map([...eff.entries()].map(([k, v]) => [k, v.price]));
+
+/**
+ * Re-prices a project's working BOQ lines that follow a catalog item (not
+ * rate-locked), so the draft reflects current prices. Finalized versions are
+ * snapshots and are never touched. Returns the number of lines changed.
+ */
+async function repriceLines(db, projectId, { catalogItemId } = {}) {
+  const lines = await db.boqItem.findMany({
+    where: { projectId, rateLocked: false, catalogItemId: catalogItemId ? catalogItemId : { not: null } },
+  });
+  if (!lines.length) return 0;
+  const eff = await effectivePrices(projectId, db, [...new Set(lines.map((l) => l.catalogItemId))]);
+  let changed = 0;
+  for (const l of lines) {
+    const price = eff.get(l.catalogItemId)?.price;
+    if (!price || E.money(price).equals(E.d(l.rate))) continue;
+    const { totalQuantity, amount } = E.boqLine({ quantity: l.quantity, wastagePct: l.wastagePct, rate: price });
+    await db.boqItem.update({ where: { id: l.id }, data: { rate: E.money(price), totalQuantity, amount } });
+    changed += 1;
+  }
+  return changed;
+}
+
+// ---------------------------------------------------------------------------
+// Building the estimate
+// ---------------------------------------------------------------------------
+
+async function loadEstimateInputs(projectId, db = prisma) {
+  const [project, phases, items, labor, equipment, expenses, rules] = await Promise.all([
+    db.project.findUnique({ where: { id: projectId }, select: { id: true, contingencyPct: true, taxPct: true, benchmarkCostPerSqft: true, landDetail: { select: { coveredAreaSqft: true } } } }),
+    db.phase.findMany({ where: { projectId }, orderBy: { sortOrder: 'asc' } }),
+    db.boqItem.findMany({ where: { projectId }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
+    db.laborEstimate.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } }),
+    db.equipmentEstimate.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } }),
+    db.expenseItem.findMany({ where: { projectId }, orderBy: { createdAt: 'asc' } }),
+    loadRules(db),
+  ]);
+  return { project, phases, items, labor, equipment, expenses, rules };
+}
+
+/** Totals + snapshot for the project's current working data. */
+async function buildEstimate(projectId, db = prisma) {
+  const inputs = await loadEstimateInputs(projectId, db);
+  if (!inputs.project) return null;
+  const { project, phases, items, labor, equipment, expenses, rules } = inputs;
+  const totals = E.summarize({ items, labor, equipment, expenses, phases, contingencyPct: project.contingencyPct, taxPct: project.taxPct });
+  const snapshot = E.buildSnapshot({ items, labor, equipment, expenses, phases, contingencyPct: project.contingencyPct, taxPct: project.taxPct, rules });
+  const benchmark = E.benchmarkComparison({ subtotal: totals.subtotal, coveredAreaSqft: project.landDetail?.coveredAreaSqft, benchmarkCostPerSqft: project.benchmarkCostPerSqft });
+  return { ...inputs, totals, snapshot, benchmark };
+}
+
+/** EstimateVersion columns from a summarize() result. */
+function versionFigures(totals) {
+  return {
+    materialTotal: totals.materialTotal,
+    laborTotal: totals.laborTotal,
+    machineryTotal: totals.machineryTotal,
+    transportTotal: totals.transportTotal,
+    otherTotal: totals.otherTotal,
+    subtotal: totals.subtotal,
+    contingencyPct: totals.contingencyPct,
+    contingencyAmount: totals.contingencyAmount,
+    taxPct: totals.taxPct,
+    taxAmount: totals.taxAmount,
+    estimatedTotal: totals.grandTotal,
+  };
+}
+
+/** JSON-able totals breakdown stored on a version. */
+function totalsJson(totals) {
+  const { jsonSafe } = require('../utils/audit');
+  const { lines, ...rest } = totals;
+  return jsonSafe(rest);
+}
+
+/**
+ * If the project has a DRAFT version, recompute it in place from current
+ * data (drafts are mutable; finalized versions never are). Returns
+ * { previousTotal, newTotal } or null when there is no draft.
+ */
+async function refreshDraft(db, projectId) {
+  const draft = await db.estimateVersion.findFirst({ where: { projectId, status: 'DRAFT' } });
+  if (!draft) return null;
+  const built = await buildEstimate(projectId, db);
+  const { jsonSafe } = require('../utils/audit');
+  await db.estimateVersion.update({
+    where: { id: draft.id },
+    data: { ...versionFigures(built.totals), snapshot: jsonSafe(built.snapshot), totals: totalsJson(built.totals) },
+  });
+  return { versionId: draft.id, previousTotal: E.d(draft.estimatedTotal), newTotal: built.totals.grandTotal };
+}
+
+/**
+ * How current prices would change the FINALIZED estimate - without changing
+ * it. Powers the "price changed since this estimate was finalized" banner.
+ */
+async function priceImpact(projectId, db = prisma) {
+  const finalized = await db.estimateVersion.findFirst({ where: { projectId, status: 'FINALIZED' } });
+  if (!finalized) return null;
+  const ids = [...new Set((finalized.snapshot.items || []).map((i) => i.catalogItemId).filter(Boolean))];
+  const eff = await effectivePrices(projectId, db, ids);
+  const { snapshot, changed } = E.repriceSnapshot(finalized.snapshot, priceMapOf(eff));
+  const current = E.summarizeSnapshot(snapshot).grandTotal;
+  const before = E.d(finalized.estimatedTotal);
+  const delta = E.money(current.minus(before));
+  return {
+    versionId: finalized.id,
+    versionNumber: finalized.versionNumber,
+    finalizedTotal: E.s(before),
+    currentPricesTotal: E.s(current),
+    delta: E.s(delta),
+    pct: E.s(E.percent(delta, before)),
+    changedItems: changed,
+  };
+}
+
+/** For every project with lines on a catalog item: reprice, refresh draft, report impact. */
+async function propagateCatalogPrice(db, catalogItemId) {
+  const projects = await db.boqItem.findMany({ where: { catalogItemId }, select: { projectId: true }, distinct: ['projectId'] });
+  const out = [];
+  for (const { projectId } of projects) {
+    const linesChanged = await repriceLines(db, projectId, { catalogItemId });
+    const draft = await refreshDraft(db, projectId);
+    out.push({ projectId, linesChanged, draft });
+  }
+  return out;
+}
+
+/**
+ * Changes a catalog item's global price: updates the current price, appends
+ * a price-history row, audits it, then re-prices every project's draft
+ * (finalized versions and recorded actuals are untouched). One transaction.
+ */
+async function changeCatalogPrice(itemId, { price, reason }, user) {
+  const result = await prisma.$transaction(async (tx) => {
+    const item = await tx.materialCatalogItem.findUnique({ where: { id: itemId } });
+    if (!item) return null;
+    const next = E.money(price);
+    if (next.equals(E.d(item.currentPrice))) return { item, unchanged: true, projects: [] };
+    const updated = await tx.materialCatalogItem.update({ where: { id: itemId }, data: { currentPrice: next } });
+    await tx.materialPriceHistory.create({ data: { itemId, oldPrice: item.currentPrice, newPrice: next, reason: reason || null, changedById: user.userId } });
+    await audit(tx, { entityType: 'MaterialPrice', entityId: itemId, action: 'UPDATE', field: 'currentPrice', oldValue: item.currentPrice, newValue: next, userId: user.userId });
+    const projects = await propagateCatalogPrice(tx, itemId);
+    return { item: updated, previousPrice: item.currentPrice, unchanged: false, projects };
+  }, { timeout: 30000 });
+  if (!result || result.unchanged) return result;
+  // Finalized-version impact per affected project, computed after commit.
+  const names = await prisma.project.findMany({ where: { id: { in: result.projects.map((p) => p.projectId) } }, select: { id: true, name: true } });
+  const nameById = new Map(names.map((n) => [n.id, n.name]));
+  const projects = [];
+  for (const p of result.projects) {
+    projects.push({
+      projectId: p.projectId,
+      name: nameById.get(p.projectId),
+      linesChanged: p.linesChanged,
+      draft: p.draft ? { previousTotal: E.s(p.draft.previousTotal), newTotal: E.s(p.draft.newTotal), delta: E.s(E.money(p.draft.newTotal.minus(p.draft.previousTotal))) } : null,
+      finalizedImpact: await priceImpact(p.projectId),
+    });
+  }
+  return { ...result, projects };
+}
+
+/** Per-project override (or removal with price null). Global catalog untouched. */
+async function setProjectPrice(projectId, catalogItemId, price, user) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.projectMaterialPrice.findUnique({ where: { projectId_catalogItemId: { projectId, catalogItemId } } });
+    if (price === null) {
+      if (existing) await tx.projectMaterialPrice.delete({ where: { id: existing.id } });
+    } else {
+      await tx.projectMaterialPrice.upsert({
+        where: { projectId_catalogItemId: { projectId, catalogItemId } },
+        create: { projectId, catalogItemId, price: E.money(price), setById: user.userId },
+        update: { price: E.money(price), setById: user.userId },
+      });
+    }
+    await audit(tx, {
+      projectId, entityType: 'ProjectMaterialPrice', entityId: catalogItemId, action: price === null ? 'DELETE' : existing ? 'UPDATE' : 'CREATE',
+      field: 'price', oldValue: existing?.price ?? null, newValue: price === null ? null : E.money(price), userId: user.userId,
+    });
+    const linesChanged = await repriceLines(tx, projectId, { catalogItemId });
+    const draft = await refreshDraft(tx, projectId);
+    return { linesChanged, draft };
+  });
+}
+
+module.exports = {
+  loadRules, latestVersions, actualSpend, budgetOverview, setClientBudget,
+  effectivePrices, repriceLines, loadEstimateInputs, buildEstimate, versionFigures, totalsJson, refreshDraft, priceImpact,
+  changeCatalogPrice, setProjectPrice,
+};
