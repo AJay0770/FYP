@@ -3,7 +3,7 @@ const router = express.Router({ mergeParams: true });
 const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { requireProjectCapability, capabilitiesFor } = require('../utils/estimationPermissions');
-const { parseFields, MONEY } = require('../utils/validate');
+const { parseFields, MONEY, isNumericOverflow, OVERFLOW_MESSAGE } = require('../utils/validate');
 const { audit } = require('../utils/audit');
 const S = require('../services/estimationService');
 
@@ -24,7 +24,8 @@ const bad = (message, statusCode = 400) => Object.assign(new Error(message), { s
 const FIELDS = {
   category: { type: 'enum', required: true, values: KINDS, label: 'Category' },
   description: { type: 'string', required: true, maxLength: 200, label: 'Description' },
-  amount: { ...MONEY, required: true, label: 'Amount' },
+  // A recorded spend of 0 is not a spend; it would only clutter the history.
+  amount: { ...MONEY, min: 0.01, required: true, label: 'Amount' },
   quantity: { type: 'decimal', min: 0, max: 99999999999999, label: 'Quantity' },
   unit: { type: 'string', maxLength: 20 },
   date: { type: 'string', required: true, maxLength: 30, label: 'Date' },
@@ -36,17 +37,28 @@ const FIELDS = {
 
 function sendError(res, err, context) {
   if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+  if (isNumericOverflow(err)) return res.status(400).json({ error: OVERFLOW_MESSAGE });
   console.error(`${context} error:`, err);
   return res.status(500).json({ error: 'Internal server error' });
 }
 
+// Actuals record money already spent: not before 2000 (a typo) and not in
+// the future (one day of slack for browser/server timezone differences).
+const MIN_DATE = new Date('2000-01-01T00:00:00Z');
+const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000;
+
 async function validate(db, projectId, data) {
   const date = new Date(data.date);
   if (Number.isNaN(date.getTime())) throw bad('date must be a valid date');
+  if (date < MIN_DATE) throw bad('date cannot be before the year 2000');
+  if (date.getTime() > Date.now() + FUTURE_SLACK_MS) throw bad('date cannot be in the future - record expenses once they are incurred');
   if (data.phaseId && !(await db.phase.findFirst({ where: { id: data.phaseId, projectId }, select: { id: true } }))) throw bad('phaseId must be a phase of this project');
   if (data.boqItemId) {
     const line = await db.boqItem.findFirst({ where: { id: data.boqItemId, projectId }, select: { phaseId: true } });
     if (!line) throw bad('boqItemId must be a BOQ line of this project');
+    // A BOQ line belongs to exactly one phase; booking its spend to another
+    // phase would make the per-phase actuals disagree with the per-line ones.
+    if (data.phaseId && data.phaseId !== line.phaseId) throw bad('The selected BOQ item belongs to a different phase');
     if (!data.phaseId) data.phaseId = line.phaseId; // a linked line implies its phase
   }
   return { ...data, date };

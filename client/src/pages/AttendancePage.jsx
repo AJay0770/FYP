@@ -92,7 +92,7 @@ export default function AttendancePage({ projectId, onOpenMonitoring }) {
     setEnrollSuccess('')
     try {
       const encoded = await Promise.all(photos.map(fileToBase64))
-      await api.post(`/projects/${projectId}/workers/enroll`, { name, employeeId, photos: encoded })
+      await api.post(`/projects/${projectId}/workers/enroll`, { name, employeeId, photos: encoded }, { timeout: 150000 })
       setEnrollSuccess(`Enrolled ${name}.`)
       setName('')
       setEmployeeId('')

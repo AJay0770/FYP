@@ -1,6 +1,29 @@
 const prisma = require('../utils/prisma');
 const { budgetOverview } = require('./estimationService');
 
+const MAX_RANGE_DAYS = 366 * 5;
+const badRange = (message) => Object.assign(new Error(message), { statusCode: 400 });
+
+/**
+ * Turns optional startDate/endDate inputs into a validated { from, to }.
+ * Garbage dates used to reach Prisma as Invalid Date and surface as a 500;
+ * a reversed range silently returned empty figures. Both are 400s now.
+ */
+function resolveRange({ startDate, endDate } = {}) {
+  const parse = (v, label) => {
+    if (v === undefined || v === null || v === '') return null;
+    const d = v instanceof Date ? v : new Date(String(v));
+    if (Number.isNaN(d.getTime())) throw badRange(`${label} must be a valid date`);
+    return d;
+  };
+  // Default window: the last 30 days.
+  const to = parse(endDate, 'endDate') || new Date();
+  const from = parse(startDate, 'startDate') || new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
+  if (from > to) throw badRange('startDate must be on or before endDate');
+  if (to - from > MAX_RANGE_DAYS * 24 * 60 * 60 * 1000) throw badRange('The date range can be at most 5 years');
+  return { from, to };
+}
+
 /**
  * Single source of truth for project aggregations.
  *
@@ -16,11 +39,7 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
 
   if (!project) return null;
 
-  // Default window: the last 30 days.
-  const to = endDate ? new Date(endDate) : new Date();
-  const from = startDate
-    ? new Date(startDate)
-    : new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const { from, to } = resolveRange({ startDate, endDate });
 
   const dateFilter = { gte: from, lte: to };
 
@@ -59,25 +78,26 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
       _count: { _all: true },
     }),
 
+    // Received/consumed/cost are the activity inside the window; the stock
+    // left and the discrepancy flag are cumulative up to the window's end.
+    // (Computing "remaining" from the window alone flagged a false
+    // discrepancy whenever stock delivered earlier was used in this period.)
+    // Grouped case-insensitively so "cement" and "Cement" are one material.
     prisma.$queryRaw`
       SELECT
-        name,
-        COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' THEN quantity ELSE 0 END), 0)::float AS "totalReceived",
-        COALESCE(SUM(CASE WHEN "entryType" = 'CONSUMED' THEN quantity ELSE 0 END), 0)::float AS "totalConsumed",
-        (
-          COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' THEN quantity ELSE 0 END), 0)
-          - COALESCE(SUM(CASE WHEN "entryType" = 'CONSUMED' THEN quantity ELSE 0 END), 0)
-        )::float AS "difference",
-        (
-          COALESCE(SUM(CASE WHEN "entryType" = 'CONSUMED' THEN quantity ELSE 0 END), 0)
-          > COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' THEN quantity ELSE 0 END), 0)
-        ) AS "discrepancy",
-        COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' THEN quantity * "unitCost" ELSE 0 END), 0)::float AS "totalCost"
+        MIN(name) AS name,
+        COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' AND date >= ${from} THEN quantity ELSE 0 END), 0)::float AS "totalReceived",
+        COALESCE(SUM(CASE WHEN "entryType" = 'CONSUMED' AND date >= ${from} THEN quantity ELSE 0 END), 0)::float AS "totalConsumed",
+        COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' THEN quantity ELSE -quantity END), 0)::float AS "difference",
+        (COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' THEN quantity ELSE -quantity END), 0) < 0) AS "discrepancy",
+        COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' AND date >= ${from} THEN quantity * "unitCost" ELSE 0 END), 0)::float AS "totalCost"
       FROM material_entries
       WHERE "projectId" = ${projectId}
-        AND date >= ${from} AND date <= ${to}
-      GROUP BY name
-      ORDER BY name
+        AND date <= ${to}
+      GROUP BY lower(name)
+      HAVING SUM(CASE WHEN date >= ${from} THEN 1 ELSE 0 END) > 0
+          OR COALESCE(SUM(CASE WHEN "entryType" = 'RECEIVED' THEN quantity ELSE -quantity END), 0) <> 0
+      ORDER BY lower(name)
     `,
 
     // Whole-project budget figures (not limited to the date window): the
@@ -133,4 +153,4 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
   };
 }
 
-module.exports = { getProjectSummary };
+module.exports = { getProjectSummary, resolveRange };

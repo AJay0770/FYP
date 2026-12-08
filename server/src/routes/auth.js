@@ -6,13 +6,29 @@ const { OAuth2Client } = require('google-auth-library');
 const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { passwordProblem } = require('../utils/passwordPolicy');
-const { hashToken, newOneTimeToken, clientUrl, issueSession, VERIFY_TTL_MS } = require('../utils/authTokens');
+const { hashToken, newOneTimeToken, clientUrl, issueSession, signAccessToken, VERIFY_TTL_MS } = require('../utils/authTokens');
 const { rateLimit, emailKey } = require('../utils/rateLimit');
 const { sendVerificationEmail } = require('../services/emailService');
 
-// Deliberately loose: it only catches typos; the emailed link proves the address.
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const normEmail = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+// Syntax + "can this domain receive mail" (see utils/emailAddress.js). The
+// emailed link is still what proves the mailbox belongs to the user.
+const { checkDeliverableEmail, emailSyntaxProblem, normalizeEmail: normEmail } = require('../utils/emailAddress');
+const NAME_MAX = 120;
+
+// SMTP permanently refused this recipient (5.1.x "no such user", bad domain).
+// Anything else (connection refused, timeout, auth) is our problem, not the address.
+const recipientRejected = (err) =>
+  err && (err.code === 'EENVELOPE' || (Number(err.responseCode) >= 550 && Number(err.responseCode) <= 553));
+
+// What the sign-up response tells the user about the verification email -
+// never "check your email" when nothing was sent.
+function verificationOutcome(mail) {
+  if (mail?.sent) return { emailSent: true, message: 'Account created. Check your email to verify your address.' };
+  if (mail?.skipped) {
+    return { emailSent: false, message: 'Account created, but the verification email could not be sent because email delivery is not configured on this server. Contact your administrator.' };
+  }
+  return { emailSent: false, message: 'Account created, but the verification email could not be sent right now. Use "Resend verification email" in a few minutes.' };
+}
 
 // Case-insensitive so an address registered before emails were lowercased
 // still matches. Emails are unique, so at most one row can match in practice.
@@ -45,37 +61,70 @@ async function startVerification(user) {
 // No tokens are returned - the account can't log in until the email is verified.
 router.post('/register', registerLimiter, async (req, res) => {
   try {
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    const email = normEmail(req.body?.email);
-    const { password } = req.body || {};
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
+    const { password, confirmPassword } = req.body || {};
 
-    if (!name || !email || !password) {
+    if (!name || !req.body?.email || !password) {
       return res.status(400).json({ error: 'Name, email, and password are required' });
     }
-    if (!EMAIL_PATTERN.test(email)) {
-      return res.status(400).json({ error: 'Enter a valid email address' });
+    if (name.length > NAME_MAX) {
+      return res.status(400).json({ error: `Name must be ${NAME_MAX} characters or fewer` });
     }
-    const weak = passwordProblem(password);
+    // Optional for API callers, but when sent (the web form always does) it must match.
+    if (confirmPassword !== undefined && confirmPassword !== password) {
+      return res.status(400).json({ error: 'Passwords do not match' });
+    }
+    // Before anything is stored or sent: a malformed address, or a domain with
+    // nowhere to deliver mail, never gets an account or a verification email.
+    const checked = await checkDeliverableEmail(req.body.email);
+    if (!checked.ok) return res.status(400).json({ error: checked.error, code: 'EMAIL_UNDELIVERABLE' });
+    const { email } = checked;
+
+    const weak = passwordProblem(password, { email, name });
     if (weak) return res.status(400).json({ error: weak });
 
-    if (await findByEmail(email)) {
-      return res.status(409).json({ error: 'Email already registered' });
+    const passwordHash = await bcrypt.hash(password, 12);
+    const existing = await findByEmail(email);
+    let user;
+    let reclaimed = false;
+    if (existing) {
+      // An abandoned sign-up (never verified, link expired, password account)
+      // must not lock the real owner of the address out forever: let a new
+      // sign-up take it over. Anything verified, invited or Google-linked is a
+      // real account and stays a 409.
+      const abandoned =
+        !existing.emailVerified && existing.isActive && !existing.googleId && existing.authProvider === 'LOCAL' &&
+        existing.passwordHash && (!existing.emailVerifyExpires || existing.emailVerifyExpires < new Date());
+      if (!abandoned) return res.status(409).json({ error: 'Email already registered' });
+      user = await prisma.user.update({
+        where: { id: existing.id },
+        data: { name, passwordHash, tokenVersion: { increment: 1 } },
+        select: { id: true, name: true, email: true, role: true },
+      });
+      reclaimed = true;
+    } else {
+      user = await prisma.user.create({
+        data: { name, email, passwordHash, role: 'CLIENT', authProvider: 'LOCAL', emailVerified: false },
+        select: { id: true, name: true, email: true, role: true },
+      });
     }
 
-    const user = await prisma.user.create({
-      data: { name, email, passwordHash: await bcrypt.hash(password, 12), role: 'CLIENT', authProvider: 'LOCAL', emailVerified: false },
-      select: { id: true, name: true, email: true, role: true },
-    });
-
-    // The account exists either way; a mail failure is logged and the user can
-    // use "Resend verification" rather than the sign-up failing outright.
+    let mail = null;
     try {
-      await startVerification(user);
+      mail = await startVerification(user);
     } catch (mailErr) {
-      console.error('Verification email error:', mailErr);
+      if (recipientRejected(mailErr)) {
+        // The mail server refused this mailbox outright: there is no inbox to
+        // verify, so don't leave an account behind for it.
+        if (!reclaimed) await prisma.user.delete({ where: { id: user.id } }).catch(() => {});
+        console.warn('Verification email rejected by the mail server; sign-up rolled back.');
+        return res.status(400).json({ error: 'That email address was rejected by the mail server. Check it for typos.', code: 'EMAIL_UNDELIVERABLE' });
+      }
+      // A transient/server-side mail failure: the account stays and the user is told plainly.
+      console.error('Verification email error:', mailErr.code || mailErr.message);
     }
 
-    res.status(201).json({ message: 'Account created. Check your email to verify your address.', email: user.email, role: user.role });
+    res.status(201).json({ ...verificationOutcome(mail), email: user.email, role: user.role });
   } catch (err) {
     if (err.code === 'P2002') return res.status(409).json({ error: 'Email already registered' });
     console.error('Register error:', err);
@@ -117,6 +166,8 @@ router.post('/resend-verification', resendIpLimiter, resendEmailLimiter, async (
   try {
     const email = normEmail(req.body?.email);
     if (!email) return res.status(400).json({ error: 'Email is required' });
+    const syntax = emailSyntaxProblem(email);
+    if (syntax) return res.status(400).json({ error: syntax });
 
     const user = await findByEmail(email);
     if (user && !user.emailVerified && user.isActive) {
@@ -269,13 +320,15 @@ router.post('/accept-invite', tokenLimiter, async (req, res) => {
     if (password !== confirmPassword) {
       return res.status(400).json({ error: 'Passwords do not match' });
     }
-    const weak = passwordProblem(password);
-    if (weak) return res.status(400).json({ error: weak });
+    if (passwordProblem(password)) return res.status(400).json({ error: passwordProblem(password) });
 
     const user = await prisma.user.findUnique({ where: { inviteTokenHash: hashToken(token.trim()) } });
     if (!user) {
       return res.status(400).json({ error: 'This invitation link is invalid or has already been used.', code: 'TOKEN_INVALID' });
     }
+    // Re-checked with the account's own name/email now that we know whose it is.
+    const weak = passwordProblem(password, { email: user.email, name: user.name });
+    if (weak) return res.status(400).json({ error: weak });
     if (!user.inviteExpires || user.inviteExpires < new Date()) {
       return res.status(400).json({ error: 'This invitation has expired. Ask your administrator to send a new one.', code: 'TOKEN_EXPIRED' });
     }
@@ -326,11 +379,7 @@ router.post('/refresh', async (req, res) => {
       return res.status(403).json({ error: 'This account has been deactivated', code: 'ACCOUNT_DISABLED' });
     }
 
-    const newAccessToken = jwt.sign(
-      { userId: user.id, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: '24h' }
-    );
+    const newAccessToken = signAccessToken(user);
 
     // The user comes back too, so a reloaded page can restore the session
     // from the httpOnly cookie alone.

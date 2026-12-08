@@ -4,7 +4,7 @@ import { AuthContext } from '../context/AuthContext'
 import {
   Button, Card, EmptyState, Grid, Icon, Input, Modal, PageHeader, SegmentedControl, Select, Skeleton,
 } from '../components/ui'
-import { PASSWORD_HINT, isPasswordValid, passwordProblem } from '../utils/password'
+import { PASSWORD_HINT, emailProblem, isPasswordValid, passwordProblem } from '../utils/password'
 import { sourceHint } from '../components/useCameraDevice'
 import { formatDate } from '../utils/format'
 import './NewProjectPage.css'
@@ -112,11 +112,22 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wiz
   }
 
   const unnamedCameras = cameras.some((c) => !c.name.trim()) && cameras.length > 1
-  const clientReady = clientMode === 'existing' ? Boolean(clientId) : newClient.name && newClient.email && isPasswordValid(newClient.password)
+  const clientReady = clientMode === 'existing'
+    ? Boolean(clientId)
+    : newClient.name.trim() && newClient.email.trim() && !emailProblem(newClient.email) && isPasswordValid(newClient.password, newClient)
   // Engineers are optional for an admin (assignable later), but a new engineer
   // account must be complete.
-  const engineerReady = !isAdmin || engineerMode === 'existing' || (newEngineer.name.trim() && newEngineer.email.trim() && isPasswordValid(newEngineer.password))
-  const canSubmit = details.name.trim() && details.address.trim() && details.expectedCompletionDate && clientReady && engineerReady && !unnamedCameras
+  const engineerReady = !isAdmin || engineerMode === 'existing' ||
+    (newEngineer.name.trim() && newEngineer.email.trim() && !emailProblem(newEngineer.email) && isPasswordValid(newEngineer.password, newEngineer))
+  // The date inputs' min only hints in the picker; a typed date can still be
+  // earlier, so the order is checked here too (and again by the server).
+  const dateError = !details.startDate
+    ? 'Choose a start date'
+    : details.expectedCompletionDate && details.expectedCompletionDate < details.startDate
+      ? 'Completion cannot be before the start date'
+      : ''
+  const addressError = details.address.length > 300 ? 'Use 300 characters or fewer' : ''
+  const canSubmit = details.name.trim() && details.address.trim() && !addressError && details.expectedCompletionDate && !dateError && clientReady && engineerReady && !unnamedCameras
 
   // Summary panel: a read-out of the form above plus the same conditions
   // canSubmit uses, so the user can see what is still missing.
@@ -131,7 +142,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wiz
   const checklist = [
     { label: 'Project name', done: Boolean(details.name.trim()) },
     { label: 'Address', done: Boolean(details.address.trim()) },
-    { label: 'Expected completion date', done: Boolean(details.expectedCompletionDate) },
+    { label: 'Expected completion date', done: Boolean(details.expectedCompletionDate) && !dateError },
     { label: 'Every camera named', done: !unnamedCameras },
     { label: clientMode === 'existing' ? 'Client selected' : 'New client details', done: Boolean(clientReady) },
     ...(isAdmin && engineerMode === 'new' ? [{ label: 'New engineer details', done: Boolean(engineerReady) }] : []),
@@ -153,10 +164,10 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wiz
         {/* ▼ EDIT: New project form: "Project details" card (fields: name, address, dates, budget) */}
         <Card title="Project details" icon="building-2" className="ds-enter" style={{ '--i': 0 }}>
           <Input label="Project name" required value={details.name} onChange={setDetail('name')} placeholder="e.g. Riverside Tower Phase 2" maxLength={120} />
-          <Input label="Address" required icon="map-pin" value={details.address} onChange={setDetail('address')} placeholder="Street, area, city" />
+          <Input label="Address" required icon="map-pin" value={details.address} onChange={setDetail('address')} placeholder="Street, area, city" maxLength={300} error={addressError} />
           <Grid columns={2}>
             <Input label="Start date" type="date" required value={details.startDate} onChange={setDetail('startDate')} />
-            <Input label="Expected completion" type="date" required min={details.startDate} value={details.expectedCompletionDate} onChange={setDetail('expectedCompletionDate')} />
+            <Input label="Expected completion" type="date" required min={details.startDate} value={details.expectedCompletionDate} onChange={setDetail('expectedCompletionDate')} error={dateError} />
           </Grid>
         </Card>
 
@@ -219,7 +230,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wiz
             ) : (
               <Grid columns={3}>
                 <Input label="Client name" required value={newClient.name} onChange={setClientField('name')} placeholder="Full name or company" autoComplete="off" />
-                <Input label="Email (login)" required type="email" icon="mail" value={newClient.email} onChange={setClientField('email')} placeholder="client@company.com" autoComplete="off" />
+                <Input label="Email (login)" required type="email" icon="mail" value={newClient.email} onChange={setClientField('email')} placeholder="client@company.com" autoComplete="off" maxLength={254} error={emailProblem(newClient.email)} />
                 <div className="new-project__password">
                   <Input
                     label="Login password"
@@ -230,7 +241,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wiz
                     onChange={setClientField('password')}
                     autoComplete="new-password"
                     hint={`${PASSWORD_HINT} Share it with the client securely.`}
-                    error={passwordProblem(newClient.password)}
+                    error={passwordProblem(newClient.password, newClient)}
                   />
                   <button type="button" className="new-project__reveal" onClick={() => setShowPassword((s) => !s)} aria-pressed={showPassword}>
                     <Icon name="eye" size={16} /> {showPassword ? 'Hide' : 'Show'}
@@ -253,7 +264,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wiz
             {engineerMode === 'new' ? (
               <Grid columns={3}>
                 <Input label="Engineer name" required value={newEngineer.name} onChange={setEngineerField('name')} placeholder="Full name" autoComplete="off" />
-                <Input label="Email (login)" required type="email" icon="mail" value={newEngineer.email} onChange={setEngineerField('email')} placeholder="engineer@company.com" autoComplete="off" />
+                <Input label="Email (login)" required type="email" icon="mail" value={newEngineer.email} onChange={setEngineerField('email')} placeholder="engineer@company.com" autoComplete="off" maxLength={254} error={emailProblem(newEngineer.email)} />
                 <div className="new-project__password">
                   <Input
                     label="Login password"
@@ -264,7 +275,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wiz
                     onChange={setEngineerField('password')}
                     autoComplete="new-password"
                     hint={`${PASSWORD_HINT} Share it with the engineer securely.`}
-                    error={passwordProblem(newEngineer.password)}
+                    error={passwordProblem(newEngineer.password, newEngineer)}
                   />
                   <button type="button" className="new-project__reveal" onClick={() => setShowEngineerPassword((s) => !s)} aria-pressed={showEngineerPassword}>
                     <Icon name="eye" size={16} /> {showEngineerPassword ? 'Hide' : 'Show'}

@@ -7,15 +7,31 @@ const { isEngineerAssigned } = require('../utils/projectAccess');
 
 const AI_SERVICE_URL = process.env.PYTHON_AI_SERVICE_URL || 'http://localhost:8000';
 const ENROLL_TIMEOUT_MS = 120_000; // embedding several photos is slow
+// Same cap as the AI service (ai-service/endpoints/enrollment.py MAX_PHOTOS).
+const MAX_PHOTOS = 25;
+// ~8MB of base64 per photo; the JSON body limit (15mb) caps the total anyway.
+const MAX_PHOTO_CHARS = 8 * 1024 * 1024;
+// Base64 image data, with or without a data: URL prefix (the web app sends it bare).
+const PHOTO_PATTERN = /^(data:image\/[a-z0-9.+-]+;base64,)?[A-Za-z0-9+/=\s]+$/;
 
 // POST /api/projects/:id/workers/enroll (ADMIN, or ENGINEER assigned to project)
 router.post('/enroll', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (req, res) => {
   try {
     const { id: projectId } = req.params;
-    const { name, employeeId, photos } = req.body;
+    const { photos } = req.body || {};
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
+    const employeeId = typeof req.body?.employeeId === 'string' ? req.body.employeeId.trim() : '';
 
     if (!name || !employeeId || !Array.isArray(photos) || photos.length === 0) {
       return res.status(400).json({ error: 'name, employeeId, and a non-empty photos array are required' });
+    }
+    if (name.length > 120) return res.status(400).json({ error: 'name must be 120 characters or fewer' });
+    if (employeeId.length > 40 || !/^[A-Za-z0-9._/-]+$/.test(employeeId)) {
+      return res.status(400).json({ error: 'employeeId must be up to 40 letters, numbers, . _ / or -' });
+    }
+    if (photos.length > MAX_PHOTOS) return res.status(400).json({ error: `At most ${MAX_PHOTOS} photos can be enrolled at once` });
+    if (!photos.every((p) => typeof p === 'string' && p.length <= MAX_PHOTO_CHARS && PHOTO_PATTERN.test(p))) {
+      return res.status(400).json({ error: 'photos must be base64-encoded images' });
     }
 
     if (req.user.role === 'ENGINEER') {
@@ -27,6 +43,17 @@ router.post('/enroll', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), as
 
     const project = await prisma.project.findUnique({ where: { id: projectId } });
     if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    // One worker per employee ID within a project: a second enrolment would
+    // split their attendance across two records. Checked before the (slow)
+    // AI call so a duplicate fails fast.
+    const duplicate = await prisma.worker.findFirst({
+      where: { projectId, employeeId: { equals: employeeId, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (duplicate) {
+      return res.status(409).json({ error: `A worker with employee ID ${employeeId} is already enrolled on this project` });
+    }
 
     let embedding;
     try {

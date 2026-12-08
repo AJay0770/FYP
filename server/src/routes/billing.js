@@ -3,12 +3,12 @@ const router = express.Router();
 const crypto = require('crypto');
 const prisma = require('../utils/prisma');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
-const { PLAN_LIMITS, countOpenProjects } = require('../middleware/subscriptionGate');
+const { PLAN_LIMITS, PLAN_PRICES, countOpenProjects, isSubscriptionActive } = require('../middleware/subscriptionGate');
 
 const PLANS = {
-  BASIC: { price: 5000, currency: 'PKR', projects: PLAN_LIMITS.BASIC },
-  PRO: { price: 15000, currency: 'PKR', projects: PLAN_LIMITS.PRO },
-  ENTERPRISE: { price: 40000, currency: 'PKR', projects: 'unlimited' },
+  BASIC: { price: PLAN_PRICES.BASIC, currency: 'PKR', projects: PLAN_LIMITS.BASIC },
+  PRO: { price: PLAN_PRICES.PRO, currency: 'PKR', projects: PLAN_LIMITS.PRO },
+  ENTERPRISE: { price: PLAN_PRICES.ENTERPRISE, currency: 'PKR', projects: 'unlimited' },
 };
 
 const PROVIDERS = ['EASYPAISA'];
@@ -52,6 +52,11 @@ router.post('/checkout', authenticateToken, authorizeRole('ADMIN'), async (req, 
     // Persist the pending intent so the webhook can correlate the callback back
     // to this admin and plan. Without this the webhook has no trustworthy way to
     // know who paid — it must never take the payer identity from the callback body.
+    //
+    // Only the *pending* fields change here. The paid plan/status stay exactly
+    // as they are until the webhook confirms this order: starting a checkout
+    // must never grant (or, on a failed payment, revoke) anything by itself.
+    // A newer checkout simply replaces an older unpaid one.
     await prisma.subscription.upsert({
       where: { companyAdminId: req.user.userId },
       create: {
@@ -60,12 +65,13 @@ router.post('/checkout', authenticateToken, authorizeRole('ADMIN'), async (req, 
         status: 'EXPIRED', // not active until the webhook confirms payment
         provider,
         providerReference: orderRef,
+        pendingPlan: plan,
+        pendingReference: orderRef,
         nextBillingDate: new Date(),
       },
       update: {
-        plan,
-        provider,
-        providerReference: orderRef,
+        pendingPlan: plan,
+        pendingReference: orderRef,
       },
     });
 
@@ -106,9 +112,14 @@ router.get('/subscription', authenticateToken, authorizeRole('ADMIN'), async (re
     // Same count the project limit uses (COMPLETED projects don't take a slot).
     const projectCount = await countOpenProjects(req.user.userId);
     const limit = PLAN_LIMITS[subscription.plan];
+    const active = isSubscriptionActive(subscription);
 
     res.json({
       subscription,
+      // What actually applies right now: an ACTIVE row whose billing date has
+      // passed no longer grants its plan (see subscriptionGate.js).
+      effectiveStatus: active ? 'ACTIVE' : subscription.status === 'ACTIVE' ? 'LAPSED' : subscription.status,
+      pendingCheckout: subscription.pendingReference ? { plan: subscription.pendingPlan, orderRef: subscription.pendingReference } : null,
       projectCount,
       projectLimit: limit === Infinity ? 'unlimited' : limit,
     });

@@ -298,6 +298,10 @@ model Subscription {
   status            SubscriptionStatus @default(ACTIVE)
   provider          PaymentProvider
   providerReference String
+  // A checkout that has not been paid yet. `plan` only changes when the
+  // payment webhook confirms `pendingReference` (see routes/billing.js).
+  pendingPlan       Plan?
+  pendingReference  String?  @unique
   startDate         DateTime @default(now())
   nextBillingDate   DateTime
   createdAt         DateTime @default(now())

@@ -6,6 +6,7 @@ const { requireProjectCapability, capabilitiesFor } = require('../utils/estimati
 const { audit, jsonSafe } = require('../utils/audit');
 const E = require('../services/estimation');
 const S = require('../services/estimationService');
+const { isNumericOverflow, OVERFLOW_MESSAGE } = require('../utils/validate');
 
 /**
  * Estimate versions.
@@ -27,6 +28,7 @@ const bad = (message, statusCode = 400) => Object.assign(new Error(message), { s
 function sendError(res, err, context) {
   if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
   if (err.code === 'P2002') return res.status(409).json({ error: 'Another estimate change happened at the same time - please retry' });
+  if (isNumericOverflow(err)) return res.status(400).json({ error: 'The estimate total is too large to store. Check the quantities and rates entered.' });
   if (err.name === 'MissingRuleError') return res.status(500).json({ error: 'An estimation rule is missing - ask an admin to check Estimation rules' });
   console.error(`${context} error:`, err);
   return res.status(500).json({ error: 'Internal server error' });

@@ -41,7 +41,7 @@ export default function ReportsPage({ projectId }) {
     setGenerating(true)
     setMessage('')
     try {
-      await api.post(`/projects/${projectId}/reports/generate-now`, { reportType })
+      await api.post(`/projects/${projectId}/reports/generate-now`, { reportType }, { timeout: 120000 })
       setMessage(`${reportType} report generated.`)
       setMessageOk(true)
       await load()

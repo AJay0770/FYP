@@ -3,7 +3,7 @@ const router = express.Router({ mergeParams: true });
 const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { requireProjectCapability, capabilitiesFor } = require('../utils/estimationPermissions');
-const { parseFields, MONEY } = require('../utils/validate');
+const { parseFields, MONEY, PRICE, isNumericOverflow, OVERFLOW_MESSAGE } = require('../utils/validate');
 const { audit } = require('../utils/audit');
 const E = require('../services/estimation');
 const { LABOR_TRADES, EXPENSE_CATEGORIES } = require('../services/estimation/categories');
@@ -21,6 +21,7 @@ const bad = (message, statusCode = 400) => Object.assign(new Error(message), { s
 
 function sendError(res, err, context) {
   if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+  if (isNumericOverflow(err)) return res.status(400).json({ error: OVERFLOW_MESSAGE });
   console.error(`${context} error:`, err);
   return res.status(500).json({ error: 'Internal server error' });
 }
@@ -184,7 +185,7 @@ costCollection('labor', 'laborEstimate', 'LaborEstimate', {
   trade: { type: 'enum', required: true, values: LABOR_TRADES, label: 'Trade' },
   description: { type: 'string', maxLength: 200 },
   workers: { type: 'int', required: true, min: 0, max: 100000, label: 'Workers' },
-  dailyWage: { ...MONEY, required: true, label: 'Daily wage' },
+  dailyWage: { ...PRICE, required: true, label: 'Daily wage' },
   days: { type: 'decimal', required: true, min: 0, max: 100000, label: 'Days' },
 }, (m) => E.laborTotal(m));
 
@@ -194,8 +195,8 @@ costCollection('equipment', 'equipmentEstimate', 'EquipmentEstimate', {
   mode: { type: 'enum', values: ['RENTAL', 'PURCHASE'], default: 'RENTAL', label: 'Rental or purchase' },
   quantity: { type: 'decimal', min: 0, max: 100000, default: '1', label: 'Quantity' },
   durationDays: { type: 'decimal', min: 0, max: 100000, label: 'Duration (days)' },
-  dailyRate: { ...MONEY, label: 'Daily rate' },
-  fixedPrice: { ...MONEY, label: 'Fixed price' },
+  dailyRate: { ...PRICE, label: 'Daily rate' },
+  fixedPrice: { ...PRICE, label: 'Fixed price' },
 }, (m) => E.equipmentTotal(m));
 
 costCollection('expenses', 'expenseItem', 'ExpenseItem', {

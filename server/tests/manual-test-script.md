@@ -166,6 +166,19 @@ Accounts (all password `password123`):
 54. Log in as `sampleclient@test.com` (after `npm run seed`). **Expect:** the sample 10 marla house with v1 finalized, a v2 draft revision (cement), a client budget and actual spend.
 55. Generate a DAILY report for a project with an estimate. **Expect:** the PDF lists the estimated budget, client budget, actual spend and remaining budget, or "no estimate yet".
 
+### Validation & error handling (system audit)
+
+56. **Register** with `someone@no-such-domain-xyz.invalid`. **Expect:** "The email domain … cannot receive email", no account created. Register with `a@b`. **Expect:** the inline email error and a disabled button.
+57. **Register** with password `password1`, then with your own name in the password. **Expect:** "too common" / "must not contain your name". With SMTP not configured, register a valid account. **Expect:** the "Account created" card says the email could *not* be sent (never "Check your email").
+58. Log in in two windows as the same engineer. In one, **Log out**. In the other, click any project. **Expect:** you are returned to **Log in** with "Your session has ended…" (no panel full of errors). As admin, deactivate a logged-in user. **Expect:** their next click signs them out with the deactivation message.
+59. Stop the API server and click around the app. **Expect:** "Cannot reach the server. Check your internet connection…" in the affected panel; start the server and **Retry**.
+60. **Materials**: add *Consumed* for a material never delivered. **Expect:** "No … is in stock. Record the delivery first." (form), and the server refuses it too. Receive 10, consume 4, then try to consume 7. **Expect:** "Only 6 … in stock". Type the name in a different case (e.g. `cement`). **Expect:** it is counted under the existing material, not a new row. Pick a future date. **Expect:** "Date cannot be in the future".
+61. **Materials**: delete the delivery that the consumption above used. **Expect:** refused with "Not enough … in stock".
+62. **Actual expenses**: enter amount `0`, then a future date. **Expect:** inline errors and Save disabled. Choose a BOQ item. **Expect:** its phase is selected automatically. Remove an expense while the server is stopped. **Expect:** an error message (not a silent failure).
+63. **Estimate**: edit an expense linked to a BOQ line, then delete that BOQ line. **Expect:** the line is deleted (this used to fail with "Internal server error") and the expense history is kept.
+64. **New project**: type a completion date earlier than the start date. **Expect:** "Completion cannot be before the start date" and Create disabled.
+65. **Billing** (admin on an active plan): start a checkout for another plan and abandon it. **Expect:** the current plan and limit are unchanged.
+
 ## Result
 
 | Section | Steps | Result |
@@ -183,5 +196,6 @@ Accounts (all password `password123`):
 | Billing | 40–42 | |
 | Responsive / a11y | 43–46 | |
 | Estimation & budgets | 47–55 | |
+| Validation & error handling | 56–65 | |
 
 Tester: ________________  Date: ____________  Build/commit: ____________

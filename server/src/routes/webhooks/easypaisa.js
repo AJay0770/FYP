@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 const prisma = require('../../utils/prisma');
+const { PLAN_PRICES } = require('../../middleware/subscriptionGate');
 
 /**
  * EasyPaisa payment callback.
@@ -68,46 +69,68 @@ router.post('/easypaisa', async (req, res) => {
       return res.status(401).json({ error: 'Invalid signature' });
     }
 
-    const { orderRefNum, responseCode } = req.body || {};
+    const { orderRefNum, responseCode, amount } = req.body || {};
 
-    if (!orderRefNum) {
+    if (!orderRefNum || typeof orderRefNum !== 'string') {
       return res.status(400).json({ error: 'orderRefNum is required' });
-    }
-
-    // Correlate on the reference WE generated at checkout. The payer identity is
-    // never taken from the callback body — a signed-but-attacker-chosen payload
-    // must not be able to name which account gets upgraded.
-    const subscription = await prisma.subscription.findFirst({
-      where: { providerReference: orderRefNum },
-    });
-
-    if (!subscription) {
-      console.warn(`EasyPaisa webhook for unknown orderRef: ${orderRefNum}`);
-      return res.status(404).json({ error: 'Unknown order reference' });
     }
 
     const paid = SUCCESS_CODES.includes(String(responseCode));
 
+    // Correlate on the reference WE generated at checkout. The payer identity is
+    // never taken from the callback body — a signed-but-attacker-chosen payload
+    // must not be able to name which account gets upgraded.
+    const pending = await prisma.subscription.findUnique({ where: { pendingReference: orderRefNum } });
+
+    if (!pending) {
+      // Providers retry callbacks. An order we already activated is
+      // acknowledged without touching anything again - a replayed "paid"
+      // callback must not push the billing date out a second time.
+      const done = await prisma.subscription.findFirst({ where: { providerReference: orderRefNum } });
+      if (done && done.status === 'ACTIVE') {
+        return res.json({ received: true, activated: true, duplicate: true, plan: done.plan });
+      }
+      console.warn(`EasyPaisa webhook for unknown orderRef: ${orderRefNum}`);
+      return res.status(404).json({ error: 'Unknown order reference' });
+    }
+
     if (!paid) {
-      await prisma.subscription.update({
-        where: { id: subscription.id },
-        data: { status: 'EXPIRED' },
+      // A failed/cancelled checkout only discards that checkout. Any plan the
+      // admin already paid for keeps running untouched.
+      await prisma.subscription.updateMany({
+        where: { id: pending.id, pendingReference: orderRefNum },
+        data: { pendingPlan: null, pendingReference: null },
       });
       return res.json({ received: true, activated: false, responseCode });
     }
 
+    // When the provider reports the amount, it must be what this plan costs -
+    // otherwise a payment for a cheaper plan could activate a dearer one.
+    const planPrice = PLAN_PRICES[pending.pendingPlan];
+    if (amount !== undefined && Number(amount) !== planPrice) {
+      console.warn(`EasyPaisa webhook amount mismatch for ${orderRefNum}: got ${amount}, expected ${planPrice}.`);
+      return res.status(400).json({ error: 'Paid amount does not match the plan price' });
+    }
+
     const now = new Date();
-    const updated = await prisma.subscription.update({
-      where: { id: subscription.id },
+    // Conditional on the reference still being pending, so two concurrent
+    // deliveries of the same callback activate it exactly once.
+    const { count } = await prisma.subscription.updateMany({
+      where: { id: pending.id, pendingReference: orderRefNum },
       data: {
+        plan: pending.pendingPlan,
         status: 'ACTIVE',
+        providerReference: orderRefNum,
+        pendingPlan: null,
+        pendingReference: null,
         startDate: now,
         nextBillingDate: addMonths(now, 1),
       },
     });
+    if (count === 0) return res.json({ received: true, activated: true, duplicate: true, plan: pending.pendingPlan });
 
-    console.log(`Subscription ${updated.id} activated on plan ${updated.plan}.`);
-    res.json({ received: true, activated: true, plan: updated.plan });
+    console.log(`Subscription ${pending.id} activated on plan ${pending.pendingPlan}.`);
+    res.json({ received: true, activated: true, plan: pending.pendingPlan });
   } catch (err) {
     console.error('EasyPaisa webhook error:', err);
     res.status(500).json({ error: 'Internal server error' });

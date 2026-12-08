@@ -50,7 +50,7 @@ export default function AttendanceScan({ projectId, onDone, onOpenMonitoring }) 
     const started = Date.now()
     timer.current = setInterval(() => setElapsed((Date.now() - started) / 1000), 200)
     try {
-      const res = await api.post(`/projects/${projectId}/attendance/scan`, { cameraId })
+      const res = await api.post(`/projects/${projectId}/attendance/scan`, { cameraId }, { timeout: 90000 })
       setResult(res.data)
       if (res.data.matches?.some((m) => m.status === 'checked_in')) onDone?.()
     } catch (err) {

@@ -220,7 +220,7 @@ function SuggestionsModal({ open, onClose, projectId, onApplied }) {
       const accept = plan.filter((p) => ['NEW', 'UPDATE', 'UNCHANGED'].includes(p.action) && choice[p.generationKey]?.accept)
         .map((p) => ({ generationKey: p.generationKey, quantity: choice[p.generationKey].quantity }))
       const removeObsolete = plan.filter((p) => p.action === 'OBSOLETE' && choice[p.generationKey]?.accept).map((p) => p.generationKey)
-      const res = await api.post(`/projects/${projectId}/boq/suggestions/apply`, { accept, removeObsolete })
+      const res = await api.post(`/projects/${projectId}/boq/suggestions/apply`, { accept, removeObsolete }, { timeout: 60000 })
       onApplied(res.data)
       onClose()
     } catch (err) { setError(err.response?.data?.error || 'Could not apply the suggestions') } finally { setSaving(false) }

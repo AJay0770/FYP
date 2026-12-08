@@ -8,8 +8,8 @@ const { sendInviteEmail } = require('../services/emailService');
 // Every route here is ADMIN only.
 router.use(authenticateToken, authorizeRole('ADMIN'));
 
-// Loose on purpose: it only catches typos; accepting the invite proves the address.
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Syntax + mail-capable domain; accepting the invite is what proves the mailbox.
+const { checkDeliverableEmail } = require('../utils/emailAddress');
 const ROLES = ['ADMIN', 'ENGINEER', 'CLIENT'];
 // Roles this endpoint may create. Engineers only: clients sign themselves up
 // (or are created with a project), and a second ADMIN stays an out-of-band
@@ -40,9 +40,11 @@ async function sendInvite(user) {
   try {
     return await sendInviteEmail({ to: user.email, name: user.name, link });
   } catch (mailErr) {
-    // The account exists; the admin can resend. Report rather than fail.
-    console.error('Invite email error:', mailErr);
-    return { sent: false, skipped: false, reason: 'Email could not be sent' };
+    // The account exists; the admin can resend. Report rather than fail -
+    // unless the mail server refused the mailbox itself (see POST /users).
+    console.error('Invite email error:', mailErr.code || mailErr.message);
+    const rejected = mailErr.code === 'EENVELOPE' || (Number(mailErr.responseCode) >= 550 && Number(mailErr.responseCode) <= 553);
+    return { sent: false, skipped: false, rejected, reason: 'Email could not be sent' };
   }
 }
 
@@ -71,16 +73,19 @@ router.get('/users', async (req, res) => {
 // password" link. The admin never sets or sees the password.
 router.post('/users', async (req, res) => {
   try {
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
     const role = req.body?.role || 'ENGINEER';
 
-    if (!name || name.length > 120 || !EMAIL_PATTERN.test(email)) {
-      return res.status(400).json({ error: 'A name (up to 120 characters) and a valid email are required' });
+    if (!name || name.length > 120) {
+      return res.status(400).json({ error: 'A name of up to 120 characters is required' });
     }
     if (!INVITABLE_ROLES.includes(role)) {
       return res.status(400).json({ error: 'Only ENGINEER accounts can be created here' });
     }
+    // Never create an account (or send an invite) for an address that can't receive mail.
+    const checked = await checkDeliverableEmail(req.body?.email);
+    if (!checked.ok) return res.status(400).json({ error: checked.error, code: 'EMAIL_UNDELIVERABLE' });
+    const { email } = checked;
     if (await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } })) {
       return res.status(409).json({ error: 'A user with that email already exists' });
     }
@@ -90,6 +95,12 @@ router.post('/users', async (req, res) => {
       select: { id: true, name: true, email: true },
     });
     const invite = await sendInvite(user);
+    if (invite.rejected) {
+      // No mailbox behind the address: undo the account rather than leave an
+      // engineer nobody can ever activate.
+      await prisma.user.delete({ where: { id: user.id } }).catch(() => {});
+      return res.status(400).json({ error: 'That email address was rejected by the mail server. Check it for typos.', code: 'EMAIL_UNDELIVERABLE' });
+    }
 
     const created = await prisma.user.findUnique({ where: { id: user.id }, select: PUBLIC_FIELDS });
     res.status(201).json({ user: toPublic(created), invite: { sent: invite.sent, skipped: invite.skipped } });

@@ -32,11 +32,19 @@ function clientUrl() {
 }
 
 /**
+ * Access token. `tv` (tokenVersion) lets logout/deactivation revoke it before
+ * it expires - middleware/auth.js compares it with the user's current value.
+ */
+function signAccessToken(user) {
+  return jwt.sign({ userId: user.id, role: user.role, tv: user.tokenVersion }, process.env.JWT_SECRET, { expiresIn: '24h' });
+}
+
+/**
  * Issues the same access token + httpOnly refresh cookie for every way of
  * signing in (password, Google), so the two can't drift apart.
  */
 function issueSession(res, user) {
-  const accessToken = jwt.sign({ userId: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '24h' });
+  const accessToken = signAccessToken(user);
   const refreshToken = jwt.sign(
     { userId: user.id, tokenVersion: user.tokenVersion },
     process.env.JWT_REFRESH_SECRET,
@@ -50,4 +58,4 @@ function issueSession(res, user) {
   return { accessToken, user: { id: user.id, name: user.name, email: user.email, role: user.role } };
 }
 
-module.exports = { hashToken, newOneTimeToken, clientUrl, issueSession, VERIFY_TTL_MS, INVITE_TTL_MS };
+module.exports = { hashToken, newOneTimeToken, clientUrl, issueSession, signAccessToken, VERIFY_TTL_MS, INVITE_TTL_MS };

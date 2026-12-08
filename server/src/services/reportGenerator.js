@@ -117,12 +117,17 @@ async function generateReport(projectId, reportType, { startDate, endDate } = {}
 
   const pdfBuffer = await renderPdf(summary, reportType);
 
-  const safeName = summary.project.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const { url } = await uploadBuffer(
-    pdfBuffer,
-    `${safeName}-${reportType.toLowerCase()}-report.pdf`,
-    'application/pdf'
-  );
+  const safeName = summary.project.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+  let url;
+  try {
+    ({ url } = await uploadBuffer(pdfBuffer, `${safeName}-${reportType.toLowerCase()}-report.pdf`, 'application/pdf'));
+  } catch (uploadErr) {
+    // Storage being down is not the caller's fault and not an unknown crash:
+    // say what failed. No Report row is written, so nothing points at a
+    // PDF that doesn't exist.
+    console.error('Report PDF upload failed:', uploadErr.message || uploadErr.code || uploadErr.name);
+    throw Object.assign(new Error('File storage is unavailable, so the report could not be saved. Try again later.'), { statusCode: 503 });
+  }
 
   const report = await prisma.report.create({
     data: { projectId, reportType, pdfUrl: url },

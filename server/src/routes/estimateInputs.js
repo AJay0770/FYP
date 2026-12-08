@@ -3,7 +3,7 @@ const router = express.Router({ mergeParams: true });
 const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { requireProjectCapability, capabilitiesFor } = require('../utils/estimationPermissions');
-const { parseFields, DIM, AREA, COUNT, PCT, MONEY } = require('../utils/validate');
+const { parseFields, DIM, AREA, COUNT, PCT, PRICE, isNumericOverflow, OVERFLOW_MESSAGE } = require('../utils/validate');
 const { audit } = require('../utils/audit');
 const E = require('../services/estimation');
 const { loadRules, refreshDraft } = require('../services/estimationService');
@@ -32,6 +32,7 @@ async function markDraft(db, projectId) {
 function sendError(res, err, context) {
   if (err.code === 'P2002') return res.status(409).json({ error: 'That already exists for this project' });
   if (err.code === 'P2025') return res.status(404).json({ error: 'Not found' });
+  if (isNumericOverflow(err)) return res.status(400).json({ error: OVERFLOW_MESSAGE });
   if (err.name === 'MissingRuleError') return res.status(500).json({ error: 'An estimation rule is missing - ask an admin to check Estimation rules' });
   console.error(`${context} error:`, err);
   return res.status(500).json({ error: 'Internal server error' });
@@ -86,7 +87,7 @@ router.patch('/settings', authenticateToken, edit, async (req, res) => {
       wizardStep: { type: 'int', min: 1, max: 9 },
       contingencyPct: { ...PCT, label: 'Contingency %' },
       taxPct: { ...PCT, label: 'Tax %' },
-      benchmarkCostPerSqft: { ...MONEY, label: 'Benchmark cost per sq ft' },
+      benchmarkCostPerSqft: { ...PRICE, label: 'Benchmark cost per sq ft' },
     }, { partial: true });
     if (error) return res.status(400).json({ error });
     if (data.contingencyPct === null) data.contingencyPct = '0';

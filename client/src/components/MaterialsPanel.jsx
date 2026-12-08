@@ -13,6 +13,37 @@ const ENTRY_TYPE_OPTIONS = [
 
 const EMPTY_FORM = { name: '', category: '', entryType: 'RECEIVED', quantity: '', unitCost: '', date: '', boqItemId: '' }
 
+// Today in the user's timezone, as YYYY-MM-DD (the date input's format).
+const localToday = () => {
+  const d = new Date()
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+}
+
+/**
+ * Same rules as the server (routes/materials.js), so mistakes show before
+ * submitting. `available` is the current stock of the named material, used to
+ * stop a consumption larger than what was received. Returns '' when valid.
+ */
+function entryProblem(form, available) {
+  const name = form.name.trim()
+  const category = form.category.trim()
+  if (!name || !category || form.quantity === '' || form.unitCost === '' || !form.date) return 'All fields are required'
+  if (name.length > 120) return 'Material name must be 120 characters or fewer'
+  if (category.length > 60) return 'Category must be 60 characters or fewer'
+  const qty = Number(form.quantity)
+  if (!Number.isFinite(qty) || qty <= 0) return 'Quantity must be a number greater than 0'
+  const cost = Number(form.unitCost)
+  if (!Number.isFinite(cost) || cost < 0) return 'Unit cost must be a number of 0 or more'
+  if (form.date < '2000-01-01') return 'Date cannot be before the year 2000'
+  if (form.date > localToday()) return 'Date cannot be in the future'
+  if (form.entryType === 'CONSUMED' && available !== null && qty > available) {
+    return available <= 0
+      ? `No "${name}" is in stock. Record the delivery first.`
+      : `Only ${available.toLocaleString()} "${name}" in stock`
+  }
+  return ''
+}
+
 // Display filters on the loaded entries (no extra requests).
 const ENTRY_FILTERS = [
   { value: 'ALL', label: 'All' },
@@ -92,14 +123,15 @@ export default function MaterialsPanel({ projectId }) {
     e.preventDefault()
     setFormError('')
 
-    if (!form.name || !form.category || !form.quantity || !form.unitCost || !form.date) {
-      setFormError('All fields are required')
+    const problem = entryProblem(form, availableFor(form))
+    if (problem) {
+      setFormError(problem)
       return
     }
 
     const payload = {
-      name: form.name,
-      category: form.category,
+      name: form.name.trim(),
+      category: form.category.trim(),
       entryType: form.entryType,
       quantity: Number(form.quantity),
       unitCost: Number(form.unitCost),
@@ -144,6 +176,20 @@ export default function MaterialsPanel({ projectId }) {
       setDeletingId(null)
     }
   }
+
+  // Stock a consumption can draw from: the summary's balance for this name
+  // (case-insensitive, as the server matches it), plus the entry's own effect
+  // when editing it. null when the material isn't known yet.
+  const availableFor = (f) => {
+    const row = summary.find((r) => r.name.toLowerCase() === f.name.trim().toLowerCase())
+    if (!row) return f.entryType === 'CONSUMED' ? 0 : null
+    let balance = row.difference
+    if (editing && editing.name.toLowerCase() === row.name.toLowerCase()) {
+      balance += editing.entryType === 'RECEIVED' ? -Number(editing.quantity) : Number(editing.quantity)
+    }
+    return balance
+  }
+  const available = formOpen ? availableFor(form) : null
 
   const discrepancies = summary.filter((row) => row.discrepancy).length
   const visibleEntries = entries.filter((r) =>
@@ -336,13 +382,21 @@ export default function MaterialsPanel({ projectId }) {
             placeholder="Cement"
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
+            list="materials-known-names"
+            maxLength={120}
+            hint={form.entryType === 'CONSUMED' ? 'Pick a material already delivered to this project.' : undefined}
             required
           />
+          {/* Existing names, so the same material isn't logged under two spellings. */}
+          <datalist id="materials-known-names">
+            {summary.map((r) => <option key={r.name} value={r.name} />)}
+          </datalist>
           <Input
             label="Category"
             placeholder="Construction materials"
             value={form.category}
             onChange={(e) => setForm({ ...form, category: e.target.value })}
+            maxLength={60}
             required
           />
           <Select
@@ -359,6 +413,7 @@ export default function MaterialsPanel({ projectId }) {
             min="0"
             value={form.quantity}
             onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+            hint={form.entryType === 'CONSUMED' && form.name.trim() ? `In stock: ${(available ?? 0).toLocaleString()}` : undefined}
             required
           />
           <Input
@@ -373,6 +428,8 @@ export default function MaterialsPanel({ projectId }) {
           <Input
             label="Date"
             type="date"
+            min="2000-01-01"
+            max={localToday()}
             value={form.date}
             onChange={(e) => setForm({ ...form, date: e.target.value })}
             required

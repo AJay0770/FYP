@@ -11,7 +11,7 @@ export default function LoginPage({ onSignedIn }) {
   const [error, setError] = useState('')
   // Set when the server says the email isn't verified yet (403 EMAIL_NOT_VERIFIED).
   const [unverifiedEmail, setUnverifiedEmail] = useState('')
-  const { login, loading } = useContext(AuthContext)
+  const { login, loading, sessionNotice } = useContext(AuthContext)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -32,6 +32,8 @@ export default function LoginPage({ onSignedIn }) {
     <Card title="Log in" subtitle="Welcome back to BuildSite 360">
       <GoogleSignIn text="signin_with" onSignedIn={onSignedIn} />
       <form onSubmit={handleSubmit} noValidate>
+        {/* Why the previous session ended (expired, revoked or deactivated). */}
+        {sessionNotice && !error && <p className="ds-field__error" role="status">{sessionNotice}</p>}
         {error && (
           <p className="ds-field__error" role="alert">{error}</p>
         )}

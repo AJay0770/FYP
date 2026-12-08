@@ -4,7 +4,16 @@ import { Badge, Button, Card, ErrorState, Grid, Input, Modal, Select, Table, Tex
 import { numberProblem } from './useEstimate'
 import { formatDate, formatPKR, humanize } from '../../utils/format'
 
-const EMPTY = { category: 'LABOR', description: '', amount: '', quantity: '', unit: '', date: new Date().toISOString().slice(0, 10), vendor: '', notes: '', phaseId: '', boqItemId: '' }
+// Today in the user's timezone (toISOString alone is UTC and can be "tomorrow").
+const localToday = () => {
+  const d = new Date()
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+}
+const EMPTY = { category: 'LABOR', description: '', amount: '', quantity: '', unit: '', date: localToday(), vendor: '', notes: '', phaseId: '', boqItemId: '' }
+
+// Mirrors the server: real spend is above zero and already happened.
+const amountProblem = (v) => numberProblem(v) || (v !== '' && Number(v) <= 0 ? 'Enter an amount above 0' : '')
+const dateProblem = (v) => (!v ? '' : v > localToday() ? 'Expenses are recorded once incurred - the date cannot be in the future' : v < '2000-01-01' ? 'Date cannot be before 2000' : '')
 
 /**
  * Real spend other than logged material deliveries. Edits never change a
@@ -21,6 +30,7 @@ export default function ActualExpensesPanel({ projectId, onChanged }) {
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
+  const [actionError, setActionError] = useState('')
   const { confirm, dialog } = useConfirm()
 
   const load = useCallback(async () => {
@@ -44,7 +54,13 @@ export default function ActualExpensesPanel({ projectId, onChanged }) {
     } : EMPTY)
   }
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
-  const valid = form.description.trim() && form.amount !== '' && !numberProblem(form.amount) && !numberProblem(form.quantity) && form.date
+  // A BOQ item already belongs to one phase; picking it fills that phase in.
+  const setLine = (e) => {
+    const line = lines.find((l) => l.id === e.target.value)
+    setForm((f) => ({ ...f, boqItemId: e.target.value, phaseId: line ? line.phaseId : f.phaseId }))
+  }
+  const lineInOtherPhase = form.boqItemId && form.phaseId && lines.find((l) => l.id === form.boqItemId)?.phaseId !== form.phaseId
+  const valid = form.description.trim() && form.amount !== '' && !amountProblem(form.amount) && !numberProblem(form.quantity) && form.date && !dateProblem(form.date) && !lineInOtherPhase
 
   const save = async () => {
     setSaving(true); setFormError('')
@@ -57,8 +73,13 @@ export default function ActualExpensesPanel({ projectId, onChanged }) {
   }
   const remove = async (row) => {
     if (!(await confirm({ title: 'Remove expense', message: `Remove "${row.description}" (${formatPKR(row.amount)})? It stays in the history as removed.`, confirmLabel: 'Remove' }))) return
-    await api.delete(`/projects/${projectId}/actuals/${row.id}`, { data: { reason: 'Removed from the dashboard' } })
-    await load(); onChanged?.()
+    setActionError('')
+    try {
+      await api.delete(`/projects/${projectId}/actuals/${row.id}`, { data: { reason: 'Removed from the dashboard' } })
+      await load(); onChanged?.()
+    } catch (err) {
+      setActionError(err.response?.data?.error || 'Could not remove the expense')
+    }
   }
 
   if (error) return <Card><ErrorState message={error} onRetry={load} /></Card>
@@ -79,6 +100,7 @@ export default function ActualExpensesPanel({ projectId, onChanged }) {
       flush
     >
       {dialog}
+      {actionError && <p className="ds-field__error" role="alert">{actionError}</p>}
       <Table loading={!data} hover={false} rows={data?.expenses || []} empty="No expenses recorded yet"
         rowClassName={(r) => (r.voidedAt ? 'est-voided' : undefined)}
         columns={[
@@ -105,18 +127,18 @@ export default function ActualExpensesPanel({ projectId, onChanged }) {
         {formError && <p className="ds-field__error" role="alert">{formError}</p>}
         <Grid columns={2}>
           <Select label="Category" value={form.category} onChange={set('category')}>{(data?.categories || []).map((c) => <option key={c} value={c}>{humanize(c)}</option>)}</Select>
-          <Input label="Date" type="date" required value={form.date} onChange={set('date')} />
+          <Input label="Date" type="date" required min="2000-01-01" max={localToday()} value={form.date} onChange={set('date')} error={dateProblem(form.date)} />
         </Grid>
         {form.category === 'MATERIAL' && <p className="ds-caption">Only for materials not logged as a delivery in the Materials panel.</p>}
         <Input label="Description" required maxLength={200} value={form.description} onChange={set('description')} placeholder="e.g. Mason team wages, week 3" />
         <Grid columns={3}>
-          <Input label="Amount (PKR)" type="number" min="0" step="any" required value={form.amount} onChange={set('amount')} error={numberProblem(form.amount)} />
+          <Input label="Amount (PKR)" type="number" min="0" step="any" required value={form.amount} onChange={set('amount')} error={amountProblem(form.amount)} />
           <Input label="Quantity (optional)" type="number" min="0" step="any" value={form.quantity} onChange={set('quantity')} error={numberProblem(form.quantity)} />
           <Input label="Unit" maxLength={20} value={form.unit} onChange={set('unit')} />
         </Grid>
         <Grid columns={2}>
           <Select label="Phase" value={form.phaseId} onChange={set('phaseId')}><option value="">Not linked</option>{phases.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
-          <Select label="BOQ item (optional)" value={form.boqItemId} onChange={set('boqItemId')}><option value="">Not linked</option>{lines.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select>
+          <Select label="BOQ item (optional)" value={form.boqItemId} onChange={setLine} error={lineInOtherPhase ? 'This BOQ item belongs to a different phase' : undefined}><option value="">Not linked</option>{lines.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select>
         </Grid>
         <Input label="Vendor" maxLength={120} value={form.vendor} onChange={set('vendor')} />
         <Textarea label="Notes" maxLength={1000} rows={2} value={form.notes} onChange={set('notes')} />

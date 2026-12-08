@@ -71,10 +71,26 @@ function parseFields(body, spec, { partial = false } = {}) {
 }
 
 // Common ranges: dimensions in feet, small counts, money.
+// Each money range matches the column it is stored in: MONEY for totals
+// (Decimal(16,2), < 10^14) and PRICE for unit rates/wages (Decimal(14,2),
+// < 10^12). Using MONEY on a rate column let values through that Postgres
+// then refused as a numeric overflow (HTTP 500).
 const DIM = { type: 'decimal', min: 0, max: 100000 };
 const AREA = { type: 'decimal', min: 0, max: 100000000 };
 const COUNT = { type: 'int', min: 0, max: 1000, default: 0 };
 const MONEY = { type: 'decimal', min: 0, max: 99999999999999 };
+const PRICE = { type: 'decimal', min: 0, max: 999999999999 };
 const PCT = { type: 'decimal', min: 0, max: 100 };
 
-module.exports = { parseFields, DIM, AREA, COUNT, MONEY, PCT };
+/**
+ * Postgres "numeric field overflow" (22003): a value - usually a *computed*
+ * total such as quantity x rate - is too big for its column. That's an input
+ * problem, not a server fault, so routes answer 400 with this message.
+ */
+function isNumericOverflow(err) {
+  const text = `${err?.message || ''}`;
+  return err?.code === 'P2020' || /\b22003\b|numeric field overflow|out of range/i.test(text);
+}
+const OVERFLOW_MESSAGE = 'A value or calculated total is too large. Check the quantities and rates entered.';
+
+module.exports = { parseFields, DIM, AREA, COUNT, MONEY, PRICE, PCT, isNumericOverflow, OVERFLOW_MESSAGE };

@@ -100,14 +100,14 @@ folders.push({
     // role: ADMIN in the body must be ignored - self sign-up is always CLIENT,
     // and no tokens are issued until the email is verified.
     test('Register new user (role in body ignored)', 'POST', '/auth/register',
-      { body: { name: 'Postman User', email: 'postman-{{$timestamp}}@test.com', password: 'password123', role: 'ADMIN' }, expect: 201,
+      { body: { name: 'Postman User', email: 'postman-{{$timestamp}}@test.com', password: 'Riverside2026', role: 'ADMIN' }, expect: 201,
         extra: [...NO_LEAK, 'pm.test("created as CLIENT, no tokens issued", function () { const b = pm.response.json(); pm.expect(b.role).to.equal("CLIENT"); pm.expect(b).to.not.have.property("accessToken"); pm.expect(pm.response.text()).to.not.include("emailVerifyTokenHash"); });'] }),
     test('Register password too short', 'POST', '/auth/register', { body: { name: 'N', email: 'short-{{$timestamp}}@test.com', password: 'abc1' }, expect: 400 }),
     test('Register password without a number', 'POST', '/auth/register', { body: { name: 'N', email: 'nonum-{{$timestamp}}@test.com', password: 'nonumbershere' }, expect: 400 }),
     test('Register password without a letter', 'POST', '/auth/register', { body: { name: 'N', email: 'noletter-{{$timestamp}}@test.com', password: '1234567890' }, expect: 400 }),
     test('Register missing fields', 'POST', '/auth/register', { body: { email: 'x@y.com' }, expect: 400 }),
     test('Register duplicate email', 'POST', '/auth/register',
-      { body: { name: 'Dup', email: 'admin@test.com', password: 'password123' }, expect: 409 }),
+      { body: { name: 'Dup', email: 'admin@test.com', password: 'Riverside2026' }, expect: 409 }),
     test('Login valid', 'POST', '/auth/login',
       { body: { email: 'admin@test.com', password: 'password123' }, expect: 200,
         extra: ['pm.collectionVariables.set("liveToken", pm.response.json().accessToken);',
@@ -364,14 +364,14 @@ updateItems.push(
   test('Create update as ADMIN (engineer-only)', 'POST', `/projects/${V('project1')}/updates`, { auth: 'adminToken', body: { description: 'x' }, expect: 403 }),
   test('Create update as CLIENT', 'POST', `/projects/${V('project1')}/updates`, { auth: 'client1Token', body: { description: 'x' }, expect: 403 }),
   test('Create update missing description', 'POST', `/projects/${V('project1')}/updates`, { auth: 'engineer1Token', body: {}, expect: 400 }),
-  test('Presign valid jpg', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg' }, expect: 200,
+  test('Presign valid jpg', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg', fileSize: 1024 }, expect: 200,
     extra: ['pm.test("15 minute expiry", function () { pm.expect(pm.response.json().presignedUrl).to.include("X-Amz-Expires=900"); });'] }),
-  test('Presign valid mp4', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'a.mp4', contentType: 'video/mp4' }, expect: 200 }),
-  test('Presign rejects .exe', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'bad.exe', contentType: 'application/octet-stream' }, expect: 400 }),
+  test('Presign valid mp4', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'a.mp4', contentType: 'video/mp4', fileSize: 1024 }, expect: 200 }),
+  test('Presign rejects .exe', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'bad.exe', contentType: 'application/octet-stream', fileSize: 1024 }, expect: 400 }),
   test('Presign rejects oversized', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'a.mp4', contentType: 'video/mp4', fileSize: 60000000 }, expect: 400 }),
   test('Presign missing fields', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer1Token', body: {}, expect: 400 }),
-  test('Presign as unassigned ENGINEER', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer2Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg' }, expect: 403 }),
-  test('Presign as CLIENT', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'client1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg' }, expect: 403 })
+  test('Presign as unassigned ENGINEER', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'engineer2Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg', fileSize: 1024 }, expect: 403 }),
+  test('Presign as CLIENT', 'POST', `/projects/${V('project1')}/updates/presign`, { auth: 'client1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg', fileSize: 1024 }, expect: 403 })
 );
 folders.push({ name: '03 Site Updates', item: updateItems });
 
@@ -456,11 +456,11 @@ chatItems.push(
             'pm.test("seeded oldest message is first", function () {',
             '  pm.expect(pm.response.json()[0].content).to.include("Morning standup");',
             '});'] }),
-  test('Chat presign as CLIENT', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'client1Token', body: { fileName: 'notes.pdf', contentType: 'application/pdf' }, expect: 200 }),
-  test('Chat presign as ADMIN', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'adminToken', body: { fileName: 'photo.png', contentType: 'image/png' }, expect: 200 }),
-  test('Chat presign rejects .exe', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'client1Token', body: { fileName: 'bad.exe', contentType: 'application/octet-stream' }, expect: 400 }),
+  test('Chat presign as CLIENT', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'client1Token', body: { fileName: 'notes.pdf', contentType: 'application/pdf', fileSize: 1024 }, expect: 200 }),
+  test('Chat presign as ADMIN', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'adminToken', body: { fileName: 'photo.png', contentType: 'image/png', fileSize: 1024 }, expect: 200 }),
+  test('Chat presign rejects .exe', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'client1Token', body: { fileName: 'bad.exe', contentType: 'application/octet-stream', fileSize: 1024 }, expect: 400 }),
   test('Chat presign rejects oversized', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'client1Token', body: { fileName: 'a.pdf', contentType: 'application/pdf', fileSize: 40000000 }, expect: 400 }),
-  test('Chat presign cross-tenant', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'client2Token', body: { fileName: 'a.pdf', contentType: 'application/pdf' }, expect: 404 })
+  test('Chat presign cross-tenant', 'POST', `/projects/${V('project1')}/chat/presign`, { auth: 'client2Token', body: { fileName: 'a.pdf', contentType: 'application/pdf', fileSize: 1024 }, expect: 404 })
 );
 folders.push({ name: '05 Chat', item: chatItems });
 
@@ -654,22 +654,22 @@ READ_SCOPE.forEach(([tok, code, label]) => {
   mediaItems.push(test(`List media as ${label}`, 'GET', `/projects/${V('project1')}/media`, { auth: tok, expect: code }));
 });
 mediaItems.push(
-  test('Presign as unassigned ENGINEER', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'engineer2Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg' }, expect: 403 }),
-  test('Presign as CLIENT', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'client1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg' }, expect: 403 }),
-  test('Presign as ADMIN', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'adminToken', body: { fileName: 'a.jpg', contentType: 'image/jpeg' }, expect: 200 }),
-  test('Presign rejects unsupported type', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'engineer1Token', body: { fileName: 'notes.pdf', contentType: 'application/pdf' }, expect: 400 }),
+  test('Presign as unassigned ENGINEER', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'engineer2Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg', fileSize: 1024 }, expect: 403 }),
+  test('Presign as CLIENT', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'client1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg', fileSize: 1024 }, expect: 403 }),
+  test('Presign as ADMIN', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'adminToken', body: { fileName: 'a.jpg', contentType: 'image/jpeg', fileSize: 1024 }, expect: 200 }),
+  test('Presign rejects unsupported type', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'engineer1Token', body: { fileName: 'notes.pdf', contentType: 'application/pdf', fileSize: 1024 }, expect: 400 }),
   test('Presign rejects oversized', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'engineer1Token', body: { fileName: 'a.mp4', contentType: 'video/mp4', fileSize: 300000000 }, expect: 400 }),
   test('Presign missing fields', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'engineer1Token', body: {}, expect: 400 }),
-  test('Presign valid jpg', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'engineer1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg' }, expect: 200 }),
+  test('Presign valid jpg', 'POST', `/projects/${V('project1')}/media/presign`, { auth: 'engineer1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg', fileSize: 1024 }, expect: 200 }),
   // Records a library entry directly against a fixed sample URL rather than
   // actually uploading a file - this suite only exercises the API contract,
   // not S3/storage itself (the presign tests above already cover that call).
-  test('Record media as unassigned ENGINEER', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer2Token', body: { url: 'http://localhost:4569/buildsite-dev/sample.jpg', type: 'IMAGE' }, expect: 403 }),
-  test('Record media as CLIENT', 'POST', `/projects/${V('project1')}/media`, { auth: 'client1Token', body: { url: 'http://localhost:4569/buildsite-dev/sample.jpg', type: 'IMAGE' }, expect: 403 }),
-  test('Record media invalid type', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { url: 'http://localhost:4569/buildsite-dev/sample.jpg', type: 'AUDIO' }, expect: 400 }),
+  test('Record media as unassigned ENGINEER', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer2Token', body: { url: '{{storagePrefix}}sample.jpg', type: 'IMAGE' }, expect: 403 }),
+  test('Record media as CLIENT', 'POST', `/projects/${V('project1')}/media`, { auth: 'client1Token', body: { url: '{{storagePrefix}}sample.jpg', type: 'IMAGE' }, expect: 403 }),
+  test('Record media invalid type', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { url: '{{storagePrefix}}sample.jpg', type: 'AUDIO' }, expect: 400 }),
   test('Record media missing fields', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { type: 'IMAGE' }, expect: 400 }),
-  test('Record media cross-tenant camera', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { url: 'http://localhost:4569/buildsite-dev/sample.jpg', type: 'IMAGE', cameraId: '00000000-0000-4000-8000-999999999999' }, expect: 404 }),
-  test('Record media as assigned ENGINEER', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { url: 'http://localhost:4569/buildsite-dev/sample.jpg', type: 'IMAGE', caption: 'Postman sample' }, expect: 201,
+  test('Record media cross-tenant camera', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { url: '{{storagePrefix}}sample.jpg', type: 'IMAGE', cameraId: '00000000-0000-4000-8000-999999999999' }, expect: 404 }),
+  test('Record media as assigned ENGINEER', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { url: '{{storagePrefix}}sample.jpg', type: 'IMAGE', caption: 'Postman sample' }, expect: 201,
     extra: ['pm.collectionVariables.set("mediaAssetId", pm.response.json().id);',
             'pm.test("source defaults to MANUAL_UPLOAD", function () { pm.expect(pm.response.json().source).to.eql("MANUAL_UPLOAD"); });'] }),
   test('New media appears in the list', 'GET', `/projects/${V('project1')}/media`, { auth: 'adminToken', expect: 200,
@@ -688,7 +688,7 @@ mediaItems.push(
             '});'] }),
   // A second, disposable asset - ADMIN's delete access is otherwise untested,
   // and reusing mediaAssetId above would break the ENGINEER-delete lifecycle.
-  test('Record second media for admin-delete test', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { url: 'http://localhost:4569/buildsite-dev/sample.jpg', type: 'IMAGE', caption: 'Admin delete target' }, expect: 201,
+  test('Record second media for admin-delete test', 'POST', `/projects/${V('project1')}/media`, { auth: 'engineer1Token', body: { url: '{{storagePrefix}}sample.jpg', type: 'IMAGE', caption: 'Admin delete target' }, expect: 201,
     extra: ['pm.collectionVariables.set("mediaAssetId2", pm.response.json().id);'] }),
   test('Delete media as ADMIN', 'DELETE', `/projects/${V('project1')}/media/${V('mediaAssetId2')}`, { auth: 'adminToken', expect: 204 }),
   test('Admin-deleted media no longer listed', 'GET', `/projects/${V('project1')}/media`, { auth: 'adminToken', expect: 200,
@@ -1040,6 +1040,7 @@ actualItems.push(
     extra: ['pm.test("no voided rows", function () { pm.response.json().expenses.forEach(function (e) { pm.expect(e.voidedAt).to.equal(null); }); });'] }),
   // Materials: optional BOQ link; deliveries count as material actuals.
   test('Material entry with foreign BOQ line', 'POST', '/projects/{{project1}}/materials', { auth: 'engineer1Token', body: { name: 'Cement', category: 'Binder', entryType: 'RECEIVED', quantity: 10, unitCost: 1500, date: '2026-11-02', boqItemId: '00000000-0000-4000-8000-999999999999' }, expect: 400 }),
+  test('Delivery of OPC cement before consuming it', 'POST', '/projects/{{project1}}/materials', { auth: 'engineer1Token', body: { name: 'OPC cement', category: 'Binder', entryType: 'RECEIVED', quantity: 200, unitCost: 0, date: '2026-11-01' }, expect: 201 }),
   test('Material entry linked to a BOQ line', 'POST', '/projects/{{project1}}/materials', { auth: 'engineer1Token', body: { name: 'OPC cement', category: 'Binder', entryType: 'CONSUMED', quantity: 200, unitCost: 1500, date: '2026-11-02', boqItemId: '{{boqCement}}' }, expect: 201 }),
   test('Dashboard: materials estimated vs received vs consumed', 'GET', '/projects/{{project1}}/budget/dashboard', { auth: 'client1Token', expect: 200,
     extra: ['pm.test("cement over-consumption flagged", function () { const m = pm.response.json().materials.find(function (x) { return x.category === "CEMENT"; }); pm.expect(m.entriesMatched).to.be.at.least(2); pm.expect(Number(m.consumedQuantity)).to.be.above(Number(m.estimatedQuantity)); pm.expect(Number(m.overConsumption)).to.be.above(0); });'] }),
@@ -1079,6 +1080,136 @@ folders.push({
     extra: ['pm.test("status ok", function () { pm.expect(pm.response.json().status).to.eql("ok"); });'] })],
 });
 
+// ---------------------------------------------------------------------------
+// Audit regressions: every defect found in the system audit, so none returns.
+// Each request either asserts a rejection (and that nothing was saved), or
+// sets up state for the next one. Runs last; the seed resets everything.
+// ---------------------------------------------------------------------------
+const setVar = (name, expr) => `pm.collectionVariables.set("${name}", ${expr});`;
+const TODAY = new Date().toISOString().slice(0, 10);
+const P1 = '/projects/{{project1}}';
+const auditItems = [
+  // --- Accounts & email ---
+  test('Register: domain that cannot receive mail', 'POST', '/auth/register', { body: { name: 'Ghost User', email: 'ghost-{{$timestamp}}@no-mail-domain.invalid', password: 'Riverside2026' }, expect: 400, extra: [codeIs('EMAIL_UNDELIVERABLE')] }),
+  test('Register: malformed email', 'POST', '/auth/register', { body: { name: 'Bad Email', email: 'a@b', password: 'Riverside2026' }, expect: 400 }),
+  test('Register: email with spaces', 'POST', '/auth/register', { body: { name: 'Bad Email', email: 'john doe@test.com', password: 'Riverside2026' }, expect: 400 }),
+  test('Register: name over 120 characters', 'POST', '/auth/register', { body: { name: 'N'.repeat(121), email: 'longname-{{$timestamp}}@test.com', password: 'Riverside2026' }, expect: 400 }),
+  test('Register: password over 72 bytes (bcrypt limit)', 'POST', '/auth/register', { body: { name: 'Long Pass', email: 'longpw-{{$timestamp}}@test.com', password: 'a1'.repeat(40) }, expect: 400 }),
+  test('Register: common password', 'POST', '/auth/register', { body: { name: 'Common Pass', email: 'common-{{$timestamp}}@test.com', password: 'Password1' }, expect: 400 }),
+  test('Register: password contains own name', 'POST', '/auth/register', { body: { name: 'Zubair Khan', email: 'zk-{{$timestamp}}@test.com', password: 'zubairkhan77' }, expect: 400 }),
+  test('Register: confirmation mismatch', 'POST', '/auth/register', { body: { name: 'Mismatch', email: 'mm-{{$timestamp}}@test.com', password: 'Riverside2026', confirmPassword: 'Riverside2027' }, expect: 400 }),
+  test('Register: response reports whether the email was sent', 'POST', '/auth/register', { body: { name: 'Honest Reply', email: 'honest-{{$timestamp}}@test.com', password: 'Riverside2026', confirmPassword: 'Riverside2026' }, expect: 201,
+    extra: ['pm.test("no false success", function () { const b = pm.response.json(); pm.expect(b.emailSent).to.be.a("boolean"); if (!b.emailSent) pm.expect(b.message).to.not.include("Check your email"); });'] }),
+  test('Admin create user: undeliverable domain', 'POST', '/users', { auth: 'adminToken', body: { name: 'Nobody', email: 'nobody@no-mail-domain.invalid', password: 'Riverside2026', role: 'CLIENT' }, expect: 400 }),
+  test('Invite engineer: undeliverable domain', 'POST', '/admin/users', { auth: 'adminToken', body: { name: 'Nobody', email: 'nobody@no-mail-domain.invalid', role: 'ENGINEER' }, expect: 400 }),
+
+  // --- Sessions: deactivation and logout revoke live access tokens ---
+  test('Login (session to revoke by deactivation)', 'POST', '/auth/login', { body: { email: 'deactivate@test.com', password: 'password123' }, expect: 200, extra: [setVar('deactToken', 'pm.response.json().accessToken')] }),
+  test('Deactivate that user', 'PATCH', '/admin/users/00000000-0000-4000-8000-000000000011', { auth: 'adminToken', body: { isActive: false }, expect: 200 }),
+  // Deactivation also bumps tokenVersion, so this is refused as revoked (401);
+  // a token minted without a version would get ACCOUNT_DISABLED (403) instead.
+  test('Deactivated user\'s unexpired access token is refused', 'GET', '/projects', { auth: 'deactToken', expect: [401, 403] }),
+  test('Deactivated engineer cannot be assigned', 'POST', `${P1}/assign-engineer`, { auth: 'adminToken', body: { engineerId: '00000000-0000-4000-8000-000000000011' }, expect: 400 }),
+  test('Reactivate that user', 'PATCH', '/admin/users/00000000-0000-4000-8000-000000000011', { auth: 'adminToken', body: { isActive: true }, expect: 200 }),
+  test('Login (session to revoke by logout)', 'POST', '/auth/login', { body: { email: 'engineer2@test.com', password: 'password123' }, expect: 200, extra: [setVar('logoutToken', 'pm.response.json().accessToken')] }),
+  test('Logout', 'POST', '/auth/logout', { expect: 200 }),
+  test('Access token from before logout is refused', 'GET', '/auth/me', { auth: 'logoutToken', expect: 401, extra: [codeIs('SESSION_REVOKED')] }),
+
+  // --- Projects ---
+  test('Project: address over 300 characters', 'POST', '/projects', { auth: 'adminToken', body: { name: 'Addr', address: 'a'.repeat(301), startDate: TODAY, expectedCompletionDate: TODAY, clientId: '{{client1}}' }, expect: 400 }),
+  test('Project: implausible start date (year 1900)', 'POST', '/projects', { auth: 'adminToken', body: { name: 'Old', address: 'Somewhere', startDate: '1900-01-01', expectedCompletionDate: TODAY, clientId: '{{client1}}' }, expect: 400 }),
+
+  // --- Materials: stock can never go negative ---
+  test('Material: consume a material never received', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: 'Unobtainium', category: 'Misc', entryType: 'CONSUMED', quantity: 5, unitCost: 1, date: TODAY }, expect: 409, extra: [codeIs('INSUFFICIENT_STOCK')] }),
+  test('Material: receive 10 Audit gravel', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: 'Audit gravel', category: 'Aggregate', entryType: 'RECEIVED', quantity: 10, unitCost: 100, date: TODAY }, expect: 201, extra: [setVar('gravelIn', 'pm.response.json().id')] }),
+  test('Material: consume 4 as "audit  GRAVEL " (joins the same material)', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: 'audit  GRAVEL ', category: 'Aggregate', entryType: 'CONSUMED', quantity: 4, unitCost: 100, date: TODAY }, expect: 201,
+    extra: ['pm.test("stored under the existing spelling", function () { pm.expect(pm.response.json().name).to.eql("Audit gravel"); });'] }),
+  test('Material: consume 7 more than the 6 left', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: 'Audit gravel', category: 'Aggregate', entryType: 'CONSUMED', quantity: 7, unitCost: 100, date: TODAY }, expect: 409, extra: [codeIs('INSUFFICIENT_STOCK')] }),
+  test('Material: shrink the delivery below what was consumed', 'PUT', `${P1}/materials/{{gravelIn}}`, { auth: 'engineer1Token', body: { name: 'Audit gravel', category: 'Aggregate', entryType: 'RECEIVED', quantity: 3, unitCost: 100, date: TODAY }, expect: 409 }),
+  test('Material: delete the delivery that stock was consumed from', 'DELETE', `${P1}/materials/{{gravelIn}}`, { auth: 'engineer1Token', expect: 409 }),
+  test('Material: summary shows 6 left, nothing negative', 'GET', `${P1}/materials/summary`, { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("one row, balance 6", function () { const rows = pm.response.json().filter(function (r) { return r.name.toLowerCase() === "audit gravel"; }); pm.expect(rows.length).to.eql(1); pm.expect(rows[0].difference).to.eql(6); pm.expect(rows[0].discrepancy).to.eql(false); });'] }),
+  test('Material: name is not text', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: { x: 1 }, category: 'A', entryType: 'RECEIVED', quantity: 1, unitCost: 1, date: TODAY }, expect: 400 }),
+  test('Material: blank name and category', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: '   ', category: '  ', entryType: 'RECEIVED', quantity: 1, unitCost: 1, date: TODAY }, expect: 400 }),
+  test('Material: name over 120 characters', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: 'x'.repeat(121), category: 'A', entryType: 'RECEIVED', quantity: 1, unitCost: 1, date: TODAY }, expect: 400 }),
+  test('Material: future date', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: 'Sand', category: 'A', entryType: 'RECEIVED', quantity: 1, unitCost: 1, date: '2099-01-01' }, expect: 400 }),
+  test('Material: zero quantity', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: 'Sand', category: 'A', entryType: 'RECEIVED', quantity: 0, unitCost: 1, date: TODAY }, expect: 400 }),
+  test('Material: text quantity', 'POST', `${P1}/materials`, { auth: 'engineer1Token', body: { name: 'Sand', category: 'A', entryType: 'RECEIVED', quantity: 'ten', unitCost: 1, date: TODAY }, expect: 400 }),
+  test('Material: nothing invalid was saved', 'GET', `${P1}/materials`, { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("no rejected rows stored", function () { const names = pm.response.json().map(function (e) { return e.name; }); pm.expect(names).to.not.include("Unobtainium"); pm.expect(names.filter(function (n) { return n.length > 120 || !n.trim(); }).length).to.eql(0); });'] }),
+
+  // --- Actual expenses ---
+  test('Expense: zero amount', 'POST', `${P1}/actuals`, { auth: 'engineer1Token', body: { category: 'LABOR', description: 'Zero', amount: 0, date: TODAY }, expect: 400 }),
+  test('Expense: future date', 'POST', `${P1}/actuals`, { auth: 'engineer1Token', body: { category: 'LABOR', description: 'Future', amount: 10, date: '2099-01-01' }, expect: 400 }),
+  test('BOQ: phases for the checks below', 'GET', `${P1}/boq`, { auth: 'engineer1Token', expect: 200,
+    extra: ['const ph = pm.response.json().phases; const line = pm.response.json().items.find(function (i) { return i.id === "00000000-0000-4000-8000-000000000501"; });',
+            setVar('linePhase', 'line.phaseId'), setVar('otherPhase', 'ph.find(function (p) { return p.id !== line.phaseId; }).id')] }),
+  test('Expense: BOQ line booked to a different phase', 'POST', `${P1}/actuals`, { auth: 'engineer1Token', body: { category: 'MATERIAL', description: 'Mismatch', amount: 10, date: TODAY, boqItemId: '00000000-0000-4000-8000-000000000501', phaseId: '{{otherPhase}}' }, expect: 400 }),
+  test('BOQ: line to be linked then deleted', 'POST', `${P1}/boq`, { auth: 'engineer1Token', body: { phaseId: '{{linePhase}}', category: 'CEMENT', name: 'Audit trigger line', unit: 'bag', quantity: '10', rate: '100' }, expect: 201, extra: [setVar('triggerLine', 'pm.response.json().item.id')] }),
+  test('Expense linked to that line', 'POST', `${P1}/actuals`, { auth: 'engineer1Token', body: { category: 'MATERIAL', description: 'Linked', amount: 100, date: TODAY, boqItemId: '{{triggerLine}}' }, expect: 201, extra: [setVar('triggerExpense', 'pm.response.json().id')] }),
+  test('Edit the expense (leaves a voided row on the line)', 'PUT', `${P1}/actuals/{{triggerExpense}}`, { auth: 'engineer1Token', body: { category: 'MATERIAL', description: 'Linked (edited)', amount: 120, date: TODAY, boqItemId: '{{triggerLine}}' }, expect: 200 }),
+  test('Delete the BOQ line (was a 500 from the immutability trigger)', 'DELETE', `${P1}/boq/{{triggerLine}}`, { auth: 'engineer1Token', expect: 200 }),
+  test('Expense history kept, link cleared', 'GET', `${P1}/actuals?includeVoided=true`, { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("both rows kept, no dangling link", function () { const rows = pm.response.json().expenses.filter(function (e) { return e.description.indexOf("Linked") === 0; }); pm.expect(rows.length).to.be.at.least(2); rows.forEach(function (r) { pm.expect(r.boqItemId).to.eql(null); }); });'] }),
+
+  // --- Estimate numbers that don't fit their columns: 400, never 500 ---
+  test('BOQ: rate above what the column holds', 'POST', `${P1}/boq`, { auth: 'engineer1Token', body: { phaseId: '{{linePhase}}', category: 'CEMENT', name: 'Huge rate', unit: 'bag', quantity: '1', rate: '99999999999999' }, expect: 400 }),
+  test('BOQ: quantity x rate overflows the amount', 'POST', `${P1}/boq`, { auth: 'engineer1Token', body: { phaseId: '{{linePhase}}', category: 'CEMENT', name: 'Overflow', unit: 'bag', quantity: '999999999999', rate: '999999999999' }, expect: 400 }),
+  test('Labor: workers x wage x days overflows', 'POST', `${P1}/costs/labor`, { auth: 'engineer1Token', body: { phaseId: '{{linePhase}}', trade: 'MASON', workers: 100000, dailyWage: '999999999999', days: '100000' }, expect: 400 }),
+
+  // --- Analytics & reports ---
+  test('Analytics: invalid startDate', 'GET', `${P1}/analytics?startDate=notadate`, { auth: 'adminToken', expect: 400 }),
+  test('Analytics: start after end', 'GET', `${P1}/analytics?startDate=2026-12-01&endDate=2026-01-01`, { auth: 'adminToken', expect: 400 }),
+  test('Report: invalid startDate', 'POST', `${P1}/reports/generate-now`, { auth: 'adminToken', body: { reportType: 'DAILY', startDate: 'garbage' }, expect: 400 }),
+
+  // --- Uploads & stored links ---
+  test('Update: javascript: media link', 'POST', `${P1}/updates`, { auth: 'engineer1Token', body: { description: 'x', mediaUrls: ['javascript:alert(1)'] }, expect: 400 }),
+  test('Update: external media link', 'POST', `${P1}/updates`, { auth: 'engineer1Token', body: { description: 'x', mediaUrls: ['https://elsewhere.example/a.jpg'] }, expect: 400 }),
+  test('Update: description over 5000 characters', 'POST', `${P1}/updates`, { auth: 'engineer1Token', body: { description: 'x'.repeat(5001) }, expect: 400 }),
+  test('Update: uploaded video is recorded as VIDEO', 'POST', `${P1}/updates`, { auth: 'engineer1Token', body: { description: 'Pour video', mediaUrls: ['{{storagePrefix}}pour.mp4'] }, expect: 201,
+    extra: ['pm.test("mediaType VIDEO", function () { pm.expect(pm.response.json().mediaType).to.eql("VIDEO"); });'] }),
+  test('Presign: Content-Type does not match extension', 'POST', `${P1}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'a.jpg', contentType: 'text/html', fileSize: 10 }, expect: 400 }),
+  test('Presign: size is not a number', 'POST', `${P1}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg', fileSize: 'huge' }, expect: 400 }),
+  test('Presign: size missing', 'POST', `${P1}/updates/presign`, { auth: 'engineer1Token', body: { fileName: 'a.jpg', contentType: 'image/jpeg' }, expect: 400 }),
+  test('Presign: path in the file name is stripped', 'POST', `${P1}/updates/presign`, { auth: 'engineer1Token', body: { fileName: '../../etc/evil name.jpg', contentType: 'image/jpeg', fileSize: 10 }, expect: 200,
+    extra: ['pm.test("no traversal in key", function () { const u = pm.response.json().publicUrl; pm.expect(u).to.not.include(".."); pm.expect(u).to.not.include(" "); });'] }),
+  test('Media: external link', 'POST', `${P1}/media`, { auth: 'engineer1Token', body: { url: 'https://elsewhere.example/x.png', type: 'IMAGE' }, expect: 400 }),
+  test('Media: video file recorded as IMAGE', 'POST', `${P1}/media`, { auth: 'engineer1Token', body: { url: '{{storagePrefix}}clip.mp4', type: 'IMAGE' }, expect: 400 }),
+
+  // --- Cameras & workers ---
+  test('Camera: name is not text', 'POST', `${P1}/cameras`, { auth: 'engineer1Token', body: { name: { x: 1 }, zone: 'ENTRANCE', rtspUrl: 'rtsp://10.0.0.1/s' }, expect: 400 }),
+  test('Worker: duplicate employee ID on the project', 'POST', `${P1}/workers/enroll`, { auth: 'engineer1Token', body: { name: 'Dup', employeeId: 'EMP-001', photos: ['aGVsbG8='] }, expect: 409 }),
+  test('Worker: employee ID with invalid characters', 'POST', `${P1}/workers/enroll`, { auth: 'engineer1Token', body: { name: 'Bad', employeeId: '<script>', photos: ['aGVsbG8='] }, expect: 400 }),
+
+  // --- Billing: nothing changes until a verified payment ---
+  test('Checkout ENTERPRISE while on PRO', 'POST', '/billing/checkout', { auth: 'adminToken', body: { plan: 'ENTERPRISE', provider: 'EASYPAISA' }, expect: 201, extra: [setVar('orderRef', 'pm.response.json().orderRef')] }),
+  test('Unpaid checkout does not change the active plan', 'GET', '/billing/subscription', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("still PRO, ENTERPRISE pending", function () { const b = pm.response.json(); pm.expect(b.subscription.plan).to.eql("PRO"); pm.expect(b.effectiveStatus).to.eql("ACTIVE"); pm.expect(b.pendingCheckout.plan).to.eql("ENTERPRISE"); });'] }),
+];
+// Signed webhook calls: HMAC-SHA256 of the exact raw body (see webhooks/easypaisa.js).
+function webhook(name, body, expect, extra = []) {
+  const t = test(name, 'POST', '/billing/webhook/easypaisa', { body, expect, extra });
+  t.request.header.push({ key: 'x-easypaisa-signature', value: '{{eaSig}}' });
+  t.event.unshift({ listen: 'prerequest', script: { type: 'text/javascript', exec: [
+    'const raw = pm.variables.replaceIn(pm.request.body.raw);',
+    'pm.request.body.raw = raw;',
+    'pm.variables.set("eaSig", CryptoJS.HmacSHA256(raw, pm.environment.get("easypaisaKey") || "").toString(CryptoJS.enc.Hex));',
+  ] } });
+  return t;
+}
+auditItems.push(
+  webhook('Webhook: failed payment', { orderRefNum: '{{orderRef}}', responseCode: '0001' }, 200),
+  test('Failed payment leaves the paid plan running', 'GET', '/billing/subscription', { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("PRO and ACTIVE, checkout cleared", function () { const b = pm.response.json(); pm.expect(b.subscription.plan).to.eql("PRO"); pm.expect(b.subscription.status).to.eql("ACTIVE"); pm.expect(b.pendingCheckout).to.eql(null); });'] }),
+  test('Checkout ENTERPRISE again', 'POST', '/billing/checkout', { auth: 'adminToken', body: { plan: 'ENTERPRISE', provider: 'EASYPAISA' }, expect: 201, extra: [setVar('orderRef', 'pm.response.json().orderRef')] }),
+  webhook('Webhook: paid amount does not match the plan', { orderRefNum: '{{orderRef}}', responseCode: '0000', amount: 5000 }, 400),
+  webhook('Webhook: paid in full', { orderRefNum: '{{orderRef}}', responseCode: '0000', amount: 40000 }, 200,
+    ['pm.test("activated", function () { pm.expect(pm.response.json().activated).to.eql(true); pm.expect(pm.response.json().plan).to.eql("ENTERPRISE"); });']),
+  webhook('Webhook: same callback replayed', { orderRefNum: '{{orderRef}}', responseCode: '0000', amount: 40000 }, 200,
+    ['pm.test("acknowledged as duplicate", function () { pm.expect(pm.response.json().duplicate).to.eql(true); });']),
+);
+folders.push({ name: '19 Audit regressions', item: auditItems });
+
 const collection = {
   info: {
     name: 'BuildSite 360 — Full E2E',
@@ -1091,6 +1222,7 @@ const collection = {
   },
   variable: [
     { key: 'baseUrl', value: 'http://localhost:3000/api' },
+    { key: 'storagePrefix', value: 'http://localhost:9000/buildsite-dev/' },
     { key: 'adminToken', value: '' },
     { key: 'engineer1Token', value: '' },
     { key: 'engineer2Token', value: '' },

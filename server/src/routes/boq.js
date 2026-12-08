@@ -3,7 +3,7 @@ const router = express.Router({ mergeParams: true });
 const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { requireProjectCapability, capabilitiesFor } = require('../utils/estimationPermissions');
-const { parseFields, PCT, MONEY } = require('../utils/validate');
+const { parseFields, PCT, PRICE, isNumericOverflow, OVERFLOW_MESSAGE } = require('../utils/validate');
 const { audit } = require('../utils/audit');
 const E = require('../services/estimation');
 const { STANDARD_CATEGORIES } = require('../services/estimation/categories');
@@ -20,7 +20,8 @@ const { ensureProjectPhases } = require('../services/estimationSetup');
 const view = requireProjectCapability('viewEstimate');
 const edit = requireProjectCapability('editEstimate');
 
-const QTY = { type: 'decimal', min: 0, max: 99999999999999 };
+// Decimal(18,4) holds < 10^14; wastage (up to 100%) can double the quantity.
+const QTY = { type: 'decimal', min: 0, max: 999999999999 };
 const category = (v) => (typeof v === 'string' && /^[A-Za-z0-9 _&/-]{1,40}$/.test(v.trim()) ? v.trim().toUpperCase().replace(/[\s/&-]+/g, '_') : null);
 
 const FIELDS = {
@@ -30,7 +31,7 @@ const FIELDS = {
   unit: { type: 'string', required: true, maxLength: 20, label: 'Unit' },
   quantity: { ...QTY, required: true, label: 'Quantity' },
   wastagePct: { ...PCT, default: '0', label: 'Wastage %' },
-  rate: { ...MONEY, label: 'Rate' },
+  rate: { ...PRICE, label: 'Rate' },
   supplier: { type: 'string', maxLength: 120 },
   notes: { type: 'string', maxLength: 2000 },
   catalogItemId: { type: 'string', maxLength: 64 },
@@ -42,6 +43,7 @@ const FINANCIAL = ['quantity', 'wastagePct', 'rate', 'phaseId', 'category', 'nam
 function sendError(res, err, context) {
   if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
   if (err.code === 'P2002') return res.status(409).json({ error: 'That line already exists' });
+  if (isNumericOverflow(err)) return res.status(400).json({ error: OVERFLOW_MESSAGE });
   if (err.name === 'MissingRuleError') return res.status(500).json({ error: 'An estimation rule is missing - ask an admin to check Estimation rules' });
   console.error(`${context} error:`, err);
   return res.status(500).json({ error: 'Internal server error' });
@@ -287,7 +289,7 @@ router.post('/suggestions/apply', authenticateToken, edit, async (req, res) => {
         let overridden = false;
         if (a.quantity !== undefined && a.quantity !== null && a.quantity !== '') {
           const n = Number(a.quantity);
-          if (!Number.isFinite(n) || n < 0) throw bad('Edited quantities must be numbers of 0 or more');
+          if (typeof a.quantity === 'boolean' || !Number.isFinite(n) || n < 0 || n > QTY.max) throw bad('Edited quantities must be numbers between 0 and 999,999,999,999');
           if (!E.d(a.quantity).equals(E.d(p.quantity))) { quantity = String(a.quantity); overridden = true; }
         }
         if (p.action === 'UNCHANGED' && !overridden) continue;
