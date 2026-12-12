@@ -9,6 +9,7 @@
  * against the old API keep working); new props are optional.
  */
 import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import Icon from '../icons/Icon'
 import './ui.css'
 
@@ -133,6 +134,44 @@ export function Input({ label, hint, error, required, id, icon, className = '', 
           aria-describedby={[hintId, errorId].filter(Boolean).join(' ') || undefined}
           {...props}
         />
+      </div>
+      <FieldMessages hint={hint} error={error} hintId={hintId} errorId={errorId} />
+    </div>
+  )
+}
+
+/* --------------------------------------------------------- PasswordInput */
+
+/**
+ * Input with a show/hide toggle. The toggle is a real button (keyboard and
+ * screen-reader reachable) that reports its state via aria-pressed.
+ */
+export function PasswordInput({ label, hint, error, required, id, icon = 'lock', className = '', ...props }) {
+  const { fieldId, hintId, errorId } = useFieldIds(id, hint, error)
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="ds-field">
+      <FieldLabel htmlFor={fieldId} label={label} required={required} />
+      <div className={cx('ds-control', icon && 'ds-control--icon', 'ds-control--reveal')}>
+        {icon && <Icon name={icon} size={17} className="ds-control__icon" />}
+        <input
+          id={fieldId}
+          type={visible ? 'text' : 'password'}
+          className={cx('ds-input', error && 'ds-input--error', className)}
+          required={required}
+          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={[hintId, errorId].filter(Boolean).join(' ') || undefined}
+          {...props}
+        />
+        <button
+          type="button"
+          className="ds-control__reveal"
+          onClick={() => setVisible((v) => !v)}
+          aria-pressed={visible}
+          aria-label={visible ? `Hide ${label || 'password'}` : `Show ${label || 'password'}`}
+        >
+          <Icon name={visible ? 'eye-off' : 'eye'} size={17} />
+        </button>
       </div>
       <FieldMessages hint={hint} error={error} hintId={hintId} errorId={errorId} />
     </div>
@@ -534,7 +573,9 @@ export function Modal({ open, title, onClose, footer, children }) {
 
   if (!open) return null
 
-  return (
+  // Portalled to <body> so a dialog is never clipped or hidden by the panel
+  // that opened it (cards clip overflow; inactive project sections are hidden).
+  return createPortal(
     <div className="ds-modal__overlay" onClick={onClose} role="presentation">
       <div
         className="ds-modal"
@@ -554,8 +595,47 @@ export function Modal({ open, title, onClose, footer, children }) {
         <div className="ds-modal__body">{children}</div>
         {footer && <footer className="ds-modal__footer">{footer}</footer>}
       </div>
-    </div>
+    </div>,
+    document.body
   )
+}
+
+/* ------------------------------------------------------------ Confirm */
+
+/**
+ * Styled replacement for window.confirm with the same contract: `await
+ * confirm({...})` resolves true only when the user presses the confirm
+ * button; Cancel, Escape or clicking outside resolve false. Render `dialog`
+ * once in the component that calls it.
+ */
+export function useConfirm() {
+  const [request, setRequest] = useState(null) // { title, message, confirmLabel, icon, resolve }
+  const confirm = useCallback((options) => new Promise((resolve) => setRequest({ ...options, resolve })), [])
+  const settle = (result) => {
+    request?.resolve(result)
+    setRequest(null)
+  }
+  const dialog = (
+    <Modal
+      open={Boolean(request)}
+      title={request?.title || 'Are you sure?'}
+      onClose={() => settle(false)}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => settle(false)}>Cancel</Button>
+          <Button variant="danger" icon={request?.icon || 'trash-2'} onClick={() => settle(true)}>
+            {request?.confirmLabel || 'Confirm'}
+          </Button>
+        </>
+      }
+    >
+      <div className="ds-confirm">
+        <span className="ds-confirm__icon" aria-hidden="true"><Icon name="triangle-alert" size={20} /></span>
+        <p>{request?.message}</p>
+      </div>
+    </Modal>
+  )
+  return { confirm, dialog }
 }
 
 /* ----------------------------------------------------------------- Toast */
@@ -592,12 +672,16 @@ export function Toast({ variant = 'info', title, message, onDismiss, duration })
  */
 export function ToastRegion({ toasts, onDismiss }) {
   if (!toasts?.length) return null
-  return (
+  // Portalled to <body>: project sections stay mounted while hidden, and a
+  // safety alert raised by the (hidden) Live monitoring panel must still be
+  // seen from whichever section the user is on.
+  return createPortal(
     <div className="ds-toast-region" role="status" aria-live="polite">
       {toasts.map((t) => (
         <Toast key={t.id} {...t} onDismiss={() => onDismiss(t.id)} />
       ))}
-    </div>
+    </div>,
+    document.body
   )
 }
 
@@ -796,6 +880,36 @@ export function SegmentedControl({ options, value, onChange, label }) {
         </button>
       ))}
     </div>
+  )
+}
+
+/* ----------------------------------------------------------- Collapsible */
+
+/**
+ * A titled section that folds away. The header is a real button with
+ * aria-expanded/aria-controls; `actions` sit beside it (outside the button
+ * so they stay independently clickable).
+ */
+export function Collapsible({ title, subtitle, icon, actions, defaultOpen = true, open: controlledOpen, onToggle, children, className = '' }) {
+  const [localOpen, setLocalOpen] = useState(defaultOpen)
+  const open = controlledOpen ?? localOpen
+  const regionId = useId()
+  const toggle = () => (onToggle ? onToggle(!open) : setLocalOpen((o) => !o))
+  return (
+    <section className={cx('ds-collapsible', open && 'ds-collapsible--open', className)}>
+      <header className="ds-collapsible__header">
+        <button type="button" className="ds-collapsible__toggle" aria-expanded={open} aria-controls={regionId} onClick={toggle}>
+          <Icon name="chevron-down" size={16} className="ds-collapsible__chevron" />
+          {icon && <span className="ds-card__icon"><Icon name={icon} size={16} /></span>}
+          <span className="ds-collapsible__titles">
+            <span className="ds-collapsible__title">{title}</span>
+            {subtitle && <span className="ds-collapsible__subtitle">{subtitle}</span>}
+          </span>
+        </button>
+        {actions && <div className="ds-row ds-collapsible__actions">{actions}</div>}
+      </header>
+      <div id={regionId} className="ds-collapsible__body" hidden={!open}>{children}</div>
+    </section>
   )
 }
 

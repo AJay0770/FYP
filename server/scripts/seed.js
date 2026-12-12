@@ -2,6 +2,8 @@ require('dotenv').config();
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { PrismaClient } = require('@prisma/client');
+const { ensureEstimationDefaults, ensureProjectPhases } = require('../src/services/estimationSetup');
+const { createSampleResidentialProject } = require('./sampleResidentialProject');
 
 const prisma = new PrismaClient();
 
@@ -20,8 +22,11 @@ async function clearTables() {
   await prisma.worker.deleteMany();
   await prisma.projectEngineer.deleteMany();
   await prisma.subscription.deleteMany();
-  await prisma.project.deleteMany();
+  await prisma.project.deleteMany(); // cascades to every estimation table
   await prisma.user.deleteMany();
+  // Catalog, price history and rules aren't project-scoped. TRUNCATE (not
+  // DELETE) because price history is append-only by trigger.
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE material_price_history, project_material_prices, material_catalog_items, estimation_rules CASCADE');
 }
 
 async function main() {
@@ -32,23 +37,23 @@ async function main() {
 
   console.log('Creating users...');
   const admin = await prisma.user.create({
-    data: { name: 'Admin User', email: 'admin@test.com', passwordHash, role: 'ADMIN' },
+    data: { name: 'Admin User', email: 'admin@test.com', passwordHash, role: 'ADMIN', emailVerified: true },
   });
 
   const engineer1 = await prisma.user.create({
-    data: { name: 'Engineer One', email: 'engineer1@test.com', passwordHash, role: 'ENGINEER' },
+    data: { name: 'Engineer One', email: 'engineer1@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
   });
 
   const engineer2 = await prisma.user.create({
-    data: { name: 'Engineer Two', email: 'engineer2@test.com', passwordHash, role: 'ENGINEER' },
+    data: { name: 'Engineer Two', email: 'engineer2@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
   });
 
   const client1 = await prisma.user.create({
-    data: { name: 'Client One', email: 'client1@test.com', passwordHash, role: 'CLIENT' },
+    data: { name: 'Client One', email: 'client1@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
   });
 
   const client2 = await prisma.user.create({
-    data: { name: 'Client Two', email: 'client2@test.com', passwordHash, role: 'CLIENT' },
+    data: { name: 'Client Two', email: 'client2@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
   });
 
   console.log('Creating projects...');
@@ -62,7 +67,8 @@ async function main() {
       startDate: new Date('2026-01-01'),
       expectedCompletionDate: new Date('2026-12-31'),
       status: 'ACTIVE',
-      budgetEstimate: 500000,
+      clientBudget: 500000,
+      clientBudgetEntries: { create: [{ amount: 500000, notes: 'Seeded client budget', setById: admin.id }] },
       createdById: admin.id,
       engineers: { create: [{ engineerId: engineer1.id }] },
     },
@@ -78,13 +84,25 @@ async function main() {
       startDate: new Date('2026-02-01'),
       expectedCompletionDate: new Date('2026-11-30'),
       status: 'PLANNING',
-      budgetEstimate: 750000,
+      clientBudget: 750000,
+      clientBudgetEntries: { create: [{ amount: 750000, notes: 'Seeded client budget', setById: admin.id }] },
       createdById: admin.id,
       engineers: { create: [{ engineerId: engineer2.id }] },
     },
   });
 
-  const users = { admin, engineer1, engineer2, client1, client2 };
+  console.log('Loading estimation defaults (rules + sample catalog) and phases...');
+  await ensureEstimationDefaults(prisma);
+  await ensureProjectPhases(prisma, project1.id);
+  await ensureProjectPhases(prisma, project2.id);
+
+  console.log('Creating the sample residential project (10 marla house: estimate, revision, actuals)...');
+  const sampleClient = await prisma.user.create({
+    data: { name: 'Sample Client (Mr. Khan)', email: 'sampleclient@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
+  });
+  const sample = await createSampleResidentialProject(prisma, { adminId: admin.id, engineerId: engineer1.id, clientId: sampleClient.id });
+
+  const users = { admin, engineer1, engineer2, client1, client2, sampleClient };
 
   console.log('\n=== Seed complete ===\n');
 
@@ -96,6 +114,8 @@ async function main() {
   console.log('\nProject IDs:');
   console.log(`  project1 (Riverside Tower, client1, engineer1): ${project1.id}`);
   console.log(`  project2 (Lakeside Villas, client2, engineer2): ${project2.id}`);
+  console.log(`  sample   (10 marla house, sampleclient, engineer1): ${sample.projectId}`);
+  console.log(`           v1 ${sample.v1Total} finalized -> v2 ${sample.v2Total} draft (cement 1,400 -> 1,500), client budget ${sample.clientBudget}`);
 
   console.log('\nSample JWT access tokens (24h expiry, payload: userId + role):');
   for (const [key, user] of Object.entries(users)) {

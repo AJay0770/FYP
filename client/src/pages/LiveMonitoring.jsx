@@ -3,8 +3,10 @@ import { BarChart, Bar, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import api from '../api/axios'
 import { joinProjectRoom } from '../api/socket'
 import { AuthContext } from '../context/AuthContext'
-import { Badge, Button, Card, Select, Table, ToastRegion, useToasts, statusVariant } from '../components/ui'
+import { Badge, Button, Card, Select, Skeleton, Table, ToastRegion, useToasts, statusVariant } from '../components/ui'
 import useCameraDevice, { deviceLabel, deviceNoun, holderLabel } from '../components/useCameraDevice'
+import { axisProps, tooltipProps } from '../components/charts/chartKit'
+import { chartTheme } from '../styles/designSystem'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api'
 
@@ -268,7 +270,7 @@ export default function LiveMonitoring({ projectId }) {
           )
         }
       >
-        {loading && <p className="ds-muted">Loading cameras…</p>}
+        {loading && <Skeleton height={320} radius={12} />}
         {!loading && error && <p className="ds-field__error" role="alert">{error}</p>}
         {!loading && !error && cameras.length === 0 && (
           <p className="ds-muted">
@@ -290,14 +292,17 @@ export default function LiveMonitoring({ projectId }) {
                 }))}
               />
               {camera && <Badge variant={statusVariant(camera.status)} dot>{camera.status}</Badge>}
-              <Button size="sm" variant="secondary" onClick={() => setStreamOn((on) => !on)}>
+              <Button size="sm" variant="secondary" icon={streamOn ? 'pause' : 'play'} onClick={() => setStreamOn((on) => !on)}>
                 {streamOn ? 'Pause stream' : 'Resume stream'}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setOverlay((o) => !o)}>
+              <Button size="sm" variant="ghost" icon="layers" onClick={() => setOverlay((o) => !o)}>
                 {overlay ? 'Server-drawn boxes' : 'Browser-drawn boxes'}
               </Button>
             </div>
 
+            {/* ▼ EDIT: stream on the left, live readouts on the right (styles: App.css "safety-layout") */}
+            <div className="safety-layout">
+            <div className="safety-layout__main">
             {/* ▼ EDIT: Live safety monitoring video box (styles: App.css ".safety-stream") */}
             <div className="safety-stream">
               {webcamNotHere ? (
@@ -344,7 +349,10 @@ export default function LiveMonitoring({ projectId }) {
                 <code>python scripts/train_model.py</code>.
               </p>
             )}
+            </div>
 
+            <aside className="safety-layout__side" aria-label="Live detection readout">
+            <h4 className="safety-layout__title">Detected now</h4>
             {/* ▼ EDIT: Helmet / No Helmet count tiles (labels come from const CLASSES at the top of this file) */}
             <div className="safety-stats">
               {CLASSES.map((cls) => (
@@ -361,24 +369,29 @@ export default function LiveMonitoring({ projectId }) {
               ))}
             </div>
 
-            <div style={{ height: 200, marginTop: 'var(--space-md)' }}>
+            {/* Bar colours come from each row's `fill` (BOX_SAFE / BOX_HAZARD), which must match the stream's burned-in boxes. */}
+            <div className="safety-layout__chart" aria-hidden="true">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -20 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                  <Tooltip cursor={{ fill: 'rgba(0,0,0,0.04)' }} />
-                  <Bar dataKey="count" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={chartTheme.grid} />
+                  <XAxis dataKey="name" {...axisProps} />
+                  <YAxis allowDecimals={false} {...axisProps} axisLine={false} />
+                  <Tooltip {...tooltipProps} />
+                  <Bar dataKey="count" name="Detections" radius={[4, 4, 0, 0]} maxBarSize={48} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
 
             {snapshot?.stats && (
-              <p className="ds-caption">
-                {snapshot.stats.framesRead} frames · {snapshot.stats.inferences} inferences ·{' '}
-                {snapshot.stats.alertsSent} alerts sent · {snapshot.stats.alertsSuppressed} suppressed
-              </p>
+              <dl className="safety-layout__stats">
+                <div><dt>Frames</dt><dd className="ds-num">{snapshot.stats.framesRead}</dd></div>
+                <div><dt>Inferences</dt><dd className="ds-num">{snapshot.stats.inferences}</dd></div>
+                <div><dt>Alerts sent</dt><dd className="ds-num">{snapshot.stats.alertsSent}</dd></div>
+                <div><dt>Suppressed</dt><dd className="ds-num">{snapshot.stats.alertsSuppressed}</dd></div>
+              </dl>
             )}
+            </aside>
+            </div>
 
             <h3 className="safety-section-title">Recent alerts</h3>
             <Table columns={alertColumns} rows={alerts} empty="No safety alerts yet" hover={false} />

@@ -53,11 +53,13 @@
   --info: #3B82F6;     --info-text: #1D4ED8;    --info-soft: #EAF1FE;
 
   /* ▼ EDIT: how rounded corners are (inputs, buttons, cards, big blocks) */
-  /* ---- Radius ---- */
+  /* ---- Radius ----
+   * Enterprise-tight: controls 8px, panels 12px. Large rounding reads as
+   * "consumer app"; data-dense construction screens want calmer edges. */
   --radius-input: 8px;
-  --radius-button: 12px;
-  --radius-card: 16px;
-  --radius-hero: 24px;
+  --radius-button: 8px;
+  --radius-card: 12px;
+  --radius-hero: 16px;
   --radius-full: 999px;
 
   /* ▼ EDIT: card and popup shadows */
@@ -70,7 +72,7 @@
   /* ▼ EDIT: the spacing scale used for padding and gaps everywhere */
   /* ---- Spacing (4px scale) ---- */
   --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
-  --space-6: 24px; --space-8: 32px; --space-12: 48px; --space-16: 64px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-12: 48px; --space-16: 64px;
 
   /* ▼ EDIT: font family and font sizes (titles, body text, labels) */
   /* ---- Typography (Inter) ---- */
@@ -83,6 +85,25 @@
   --text-body: 1rem;       /* 16 */
   --text-secondary: 0.875rem; /* 14 */
   --text-label: 0.75rem;   /* 12 */
+  --text-small: 0.8125rem; /* 13 - captions, table meta */
+  --text-page-title: clamp(1.5rem, 1.3rem + 0.8vw, 1.875rem); /* 24-30, app page titles (sans) */
+
+  /* ---- Control sizes ---- */
+  --control-sm: 32px;
+  --control-md: 40px;
+  --control-lg: 48px;
+
+  /* ---- Icon sizes: 16 inline/nav, 18 card headers, 20 KPI tiles ---- */
+  --icon-sm: 16px;
+  --icon-md: 18px;
+  --icon-lg: 20px;
+
+  /* ---- Layering ---- */
+  --z-sticky: 30;
+  --z-sidebar: 40;
+  --z-popover: 60;
+  --z-modal: 80;
+  --z-toast: 90;
 
   /* ▼ EDIT: animation speed (hover, open/close). Make these 0ms to turn animations off */
   /* ---- Motion ---- */
@@ -92,9 +113,10 @@
   --dur-slow: 250ms;
 
   --focus-ring: 0 0 0 3px rgba(201, 165, 76, 0.5);
-  --sidebar-width: 256px;
-  --sidebar-collapsed: 76px;
-  --header-height: 68px;
+  --sidebar-width: 260px;
+  --sidebar-collapsed: 72px;
+  --header-height: 60px;
+  --content-max: 1440px;
 
   /*
    * ---- Legacy names ----
@@ -200,6 +222,22 @@ code {
 }
 
 img, svg, video { max-width: 100%; }
+
+/* Project sections stay mounted while hidden (live streams, sockets and polling
+   keep running), so `hidden` must win over any component display rule. */
+[hidden] { display: none !important; }
+
+kbd {
+  font-family: var(--font-family);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  color: var(--text-muted);
+  background: var(--surface);
+}
 
 /* KPI figures and table numbers line up column-to-column. */
 .ds-num { font-variant-numeric: tabular-nums; }

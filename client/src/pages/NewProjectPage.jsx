@@ -4,8 +4,9 @@ import { AuthContext } from '../context/AuthContext'
 import {
   Button, Card, EmptyState, Grid, Icon, Input, Modal, PageHeader, SegmentedControl, Select, Skeleton,
 } from '../components/ui'
-import { PASSWORD_HINT, isPasswordValid, passwordProblem } from '../utils/password'
+import { PASSWORD_HINT, emailProblem, isPasswordValid, passwordProblem } from '../utils/password'
 import { sourceHint } from '../components/useCameraDevice'
+import { formatDate } from '../utils/format'
 import './NewProjectPage.css'
 
 const ZONES = [
@@ -22,11 +23,13 @@ const newCamera = (n) => ({ key: `${Date.now()}-${n}`, name: '', zone: 'WORK_ARE
  * one, or a brand-new account with a password set here). Everything is sent
  * in one request so the server creates it all together or not at all.
  */
-export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
+export default function NewProjectPage({ onCancel, onCreated, onOpenBilling, wizard = false }) {
+  // In the estimate wizard this is step 1; the label says what happens next.
+  const submitLabel = wizard ? 'Create & continue' : 'Create project'
   const { user } = useContext(AuthContext)
   const today = new Date().toISOString().slice(0, 10)
 
-  const [details, setDetails] = useState({ name: '', address: '', startDate: today, expectedCompletionDate: '', budgetEstimate: '' })
+  const [details, setDetails] = useState({ name: '', address: '', startDate: today, expectedCompletionDate: '' })
   const [cameras, setCameras] = useState([newCamera(0)])
   const [clientMode, setClientMode] = useState('existing')
   const [clientId, setClientId] = useState('')
@@ -89,7 +92,6 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
     try {
       const body = {
         ...details,
-        budgetEstimate: Number(details.budgetEstimate),
         cameras: cameras
           .filter((c) => c.name.trim())
           .map((c) => ({ name: c.name.trim(), zone: c.zone, source: c.source.trim() || '0' })),
@@ -110,36 +112,62 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
   }
 
   const unnamedCameras = cameras.some((c) => !c.name.trim()) && cameras.length > 1
-  const clientReady = clientMode === 'existing' ? Boolean(clientId) : newClient.name && newClient.email && isPasswordValid(newClient.password)
+  const clientReady = clientMode === 'existing'
+    ? Boolean(clientId)
+    : newClient.name.trim() && newClient.email.trim() && !emailProblem(newClient.email) && isPasswordValid(newClient.password, newClient)
   // Engineers are optional for an admin (assignable later), but a new engineer
   // account must be complete.
-  const engineerReady = !isAdmin || engineerMode === 'existing' || (newEngineer.name.trim() && newEngineer.email.trim() && isPasswordValid(newEngineer.password))
-  const canSubmit = details.name.trim() && details.address.trim() && details.expectedCompletionDate && details.budgetEstimate !== '' && clientReady && engineerReady && !unnamedCameras
+  const engineerReady = !isAdmin || engineerMode === 'existing' ||
+    (newEngineer.name.trim() && newEngineer.email.trim() && !emailProblem(newEngineer.email) && isPasswordValid(newEngineer.password, newEngineer))
+  // The date inputs' min only hints in the picker; a typed date can still be
+  // earlier, so the order is checked here too (and again by the server).
+  const dateError = !details.startDate
+    ? 'Choose a start date'
+    : details.expectedCompletionDate && details.expectedCompletionDate < details.startDate
+      ? 'Completion cannot be before the start date'
+      : ''
+  const addressError = details.address.length > 300 ? 'Use 300 characters or fewer' : ''
+  const canSubmit = details.name.trim() && details.address.trim() && !addressError && details.expectedCompletionDate && !dateError && clientReady && engineerReady && !unnamedCameras
+
+  // Summary panel: a read-out of the form above plus the same conditions
+  // canSubmit uses, so the user can see what is still missing.
+  const namedCameras = cameras.filter((c) => c.name.trim()).length
+  const chosenClient = clients?.find((c) => c.id === clientId)
+  const clientSummary = clientMode === 'existing'
+    ? chosenClient ? chosenClient.name : null
+    : newClient.name.trim() ? `${newClient.name.trim()} (new account)` : null
+  const engineerSummary = engineerMode === 'existing'
+    ? engineerIds.length ? `${engineerIds.length} selected` : 'None yet (optional)'
+    : newEngineer.name.trim() ? `${newEngineer.name.trim()} (new account)` : null
+  const checklist = [
+    { label: 'Project name', done: Boolean(details.name.trim()) },
+    { label: 'Address', done: Boolean(details.address.trim()) },
+    { label: 'Expected completion date', done: Boolean(details.expectedCompletionDate) && !dateError },
+    { label: 'Every camera named', done: !unnamedCameras },
+    { label: clientMode === 'existing' ? 'Client selected' : 'New client details', done: Boolean(clientReady) },
+    ...(isAdmin && engineerMode === 'new' ? [{ label: 'New engineer details', done: Boolean(engineerReady) }] : []),
+  ]
+  const remaining = checklist.filter((c) => !c.done).length
 
   return (
     <div className="new-project">
       <PageHeader
-        eyebrow="New project"
-        title="Create a project"
-        subtitle="Add the basics now. Materials, workers, site updates and everything else are added from the project's page."
-        breadcrumb={<><button type="button" onClick={onCancel}>Projects</button><Icon name="chevron-right" size={14} /><span>New project</span></>}
-        actions={quota && quota.limit != null ? (
-          <span className="new-project__quota">
-            <Icon name="building-2" size={16} />
-            {quota.current} of {quota.limit} open projects
-          </span>
-        ) : null}
+        eyebrow={wizard ? 'New project · Step 1 of 9' : 'New project'}
+        title={wizard ? 'Basic project information' : 'Create a project'}
+        subtitle={wizard
+          ? 'No budget here: the estimate is built from the BOQ in the next steps, and the client sets their budget afterwards. The project is saved as a draft as soon as you continue.'
+          : "Add the basics now. Materials, workers, site updates and everything else are added from the project's page."}
       />
 
-      <form onSubmit={handleSubmit} noValidate>
+      <div className="new-project__layout">
+      <form id="new-project-form" className="new-project__form" onSubmit={handleSubmit} noValidate>
         {/* ▼ EDIT: New project form: "Project details" card (fields: name, address, dates, budget) */}
         <Card title="Project details" icon="building-2" className="ds-enter" style={{ '--i': 0 }}>
           <Input label="Project name" required value={details.name} onChange={setDetail('name')} placeholder="e.g. Riverside Tower Phase 2" maxLength={120} />
-          <Input label="Address" required icon="map-pin" value={details.address} onChange={setDetail('address')} placeholder="Street, area, city" />
-          <Grid columns={3}>
+          <Input label="Address" required icon="map-pin" value={details.address} onChange={setDetail('address')} placeholder="Street, area, city" maxLength={300} error={addressError} />
+          <Grid columns={2}>
             <Input label="Start date" type="date" required value={details.startDate} onChange={setDetail('startDate')} />
-            <Input label="Expected completion" type="date" required min={details.startDate} value={details.expectedCompletionDate} onChange={setDetail('expectedCompletionDate')} />
-            <Input label="Budget (PKR)" type="number" required min="0" step="1000" value={details.budgetEstimate} onChange={setDetail('budgetEstimate')} placeholder="e.g. 2500000" />
+            <Input label="Expected completion" type="date" required min={details.startDate} value={details.expectedCompletionDate} onChange={setDetail('expectedCompletionDate')} error={dateError} />
           </Grid>
         </Card>
 
@@ -202,7 +230,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
             ) : (
               <Grid columns={3}>
                 <Input label="Client name" required value={newClient.name} onChange={setClientField('name')} placeholder="Full name or company" autoComplete="off" />
-                <Input label="Email (login)" required type="email" icon="mail" value={newClient.email} onChange={setClientField('email')} placeholder="client@company.com" autoComplete="off" />
+                <Input label="Email (login)" required type="email" icon="mail" value={newClient.email} onChange={setClientField('email')} placeholder="client@company.com" autoComplete="off" maxLength={254} error={emailProblem(newClient.email)} />
                 <div className="new-project__password">
                   <Input
                     label="Login password"
@@ -213,7 +241,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
                     onChange={setClientField('password')}
                     autoComplete="new-password"
                     hint={`${PASSWORD_HINT} Share it with the client securely.`}
-                    error={passwordProblem(newClient.password)}
+                    error={passwordProblem(newClient.password, newClient)}
                   />
                   <button type="button" className="new-project__reveal" onClick={() => setShowPassword((s) => !s)} aria-pressed={showPassword}>
                     <Icon name="eye" size={16} /> {showPassword ? 'Hide' : 'Show'}
@@ -236,7 +264,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
             {engineerMode === 'new' ? (
               <Grid columns={3}>
                 <Input label="Engineer name" required value={newEngineer.name} onChange={setEngineerField('name')} placeholder="Full name" autoComplete="off" />
-                <Input label="Email (login)" required type="email" icon="mail" value={newEngineer.email} onChange={setEngineerField('email')} placeholder="engineer@company.com" autoComplete="off" />
+                <Input label="Email (login)" required type="email" icon="mail" value={newEngineer.email} onChange={setEngineerField('email')} placeholder="engineer@company.com" autoComplete="off" maxLength={254} error={emailProblem(newEngineer.email)} />
                 <div className="new-project__password">
                   <Input
                     label="Login password"
@@ -247,7 +275,7 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
                     onChange={setEngineerField('password')}
                     autoComplete="new-password"
                     hint={`${PASSWORD_HINT} Share it with the engineer securely.`}
-                    error={passwordProblem(newEngineer.password)}
+                    error={passwordProblem(newEngineer.password, newEngineer)}
                   />
                   <button type="button" className="new-project__reveal" onClick={() => setShowEngineerPassword((s) => !s)} aria-pressed={showEngineerPassword}>
                     <Icon name="eye" size={16} /> {showEngineerPassword ? 'Hide' : 'Show'}
@@ -284,12 +312,60 @@ export default function NewProjectPage({ onCancel, onCreated, onOpenBilling }) {
 
         {error && <p className="ds-field__error new-project__error" role="alert"><Icon name="circle-alert" size={16} /> {error}</p>}
 
-        {/* ▼ EDIT: Cancel / Create project buttons at the bottom (styles: NewProjectPage.css) */}
+        {/* ▼ EDIT: Cancel / Create project buttons at the bottom - shown on small screens; wide screens use the summary panel (styles: NewProjectPage.css) */}
         <div className="new-project__actions">
           <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-          <Button type="submit" size="lg" icon="plus" loading={saving} disabled={!canSubmit}>Create project</Button>
+          <Button type="submit" size="lg" icon="plus" loading={saving} disabled={!canSubmit}>{submitLabel}</Button>
         </div>
       </form>
+
+      {/* ▼ EDIT: summary panel beside the form */}
+      <aside className="new-project__aside" aria-label="Project summary">
+        <div className="ds-card new-project__summary">
+          <div className="new-project__summary-head">
+            <h2>Summary</h2>
+            {quota && quota.limit != null && (
+              <span className="new-project__quota">
+                <Icon name="building-2" size={14} />
+                {quota.current} of {quota.limit} open projects
+              </span>
+            )}
+          </div>
+
+          <dl className="new-project__facts">
+            <div><dt>Project</dt><dd>{details.name.trim() || <span className="ds-muted">Not set</span>}</dd></div>
+            <div><dt>Address</dt><dd>{details.address.trim() || <span className="ds-muted">Not set</span>}</dd></div>
+            <div>
+              <dt>Schedule</dt>
+              <dd>{formatDate(details.startDate)} – {details.expectedCompletionDate ? formatDate(details.expectedCompletionDate) : <span className="ds-muted">completion not set</span>}</dd>
+            </div>
+            <div><dt>Cameras</dt><dd>{namedCameras ? `${namedCameras} named` : <span className="ds-muted">None (add later if you like)</span>}</dd></div>
+            <div><dt>Client</dt><dd>{clientSummary || <span className="ds-muted">Not chosen</span>}</dd></div>
+            {isAdmin && <div><dt>Engineers</dt><dd>{engineerSummary || <span className="ds-muted">Not complete</span>}</dd></div>}
+          </dl>
+
+          <div className="new-project__checklist">
+            <p className="new-project__checklist-title">
+              {remaining === 0 ? 'Ready to create' : `${remaining} item${remaining === 1 ? '' : 's'} still needed`}
+            </p>
+            <ul>
+              {checklist.map((c) => (
+                <li key={c.label} className={c.done ? 'is-done' : undefined}>
+                  <Icon name={c.done ? 'circle-check' : 'circle-alert'} size={15} />
+                  {c.label}
+                  <span className="ds-visually-hidden">{c.done ? ' — done' : ' — still needed'}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="new-project__summary-actions">
+            <Button type="submit" form="new-project-form" icon="plus" fullWidth loading={saving} disabled={!canSubmit}>{submitLabel}</Button>
+            <Button variant="ghost" fullWidth onClick={onCancel}>Cancel</Button>
+          </div>
+        </div>
+      </aside>
+      </div>
 
       <Modal
         open={Boolean(limitMessage)}

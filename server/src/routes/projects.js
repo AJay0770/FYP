@@ -9,13 +9,25 @@ const { clientIdsForEngineer, userHasProjectAccess } = require('../utils/project
 const { classifySource, isWellFormed } = require('../utils/cameraSource');
 const { passwordProblem } = require('../utils/passwordPolicy');
 const localDevices = require('../utils/localDevices');
+const { ensureProjectPhases } = require('../services/estimationSetup');
+const { loadRules } = require('../services/estimationService');
 const { resetCamera } = require('../utils/alertCooldowns');
 
 const CAMERA_ZONES = Object.values(CameraZone);
 const PROJECT_STATUSES = Object.values(ProjectStatus);
 const MAX_CAMERAS = 20;
-// Deliberately loose: it only catches typos; the login itself proves the address.
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const { checkDeliverableEmail } = require('../utils/emailAddress');
+const ADDRESS_MAX = 300;
+
+// Dates outside this window are typos (year 20226, 0202), not real schedules.
+const MIN_DATE = new Date('2000-01-01T00:00:00Z');
+const MAX_DATE = new Date('2100-12-31T23:59:59Z');
+function parseProjectDate(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime()) || date < MIN_DATE || date > MAX_DATE) return null;
+  return date;
+}
 
 // What a project page needs: engineer names and the client's public fields.
 const PROJECT_DETAIL_INCLUDE = {
@@ -37,25 +49,41 @@ const PROJECT_COVER_INCLUDE = {
     select: { mediaUrls: true },
   },
   _count: { select: { cameras: true, workers: true } },
+  // Headline estimate figures for cards/tables (the full estimate has its own API).
+  estimateVersions: { where: { status: { in: ['FINALIZED', 'DRAFT'] } }, select: { status: true, estimatedTotal: true, versionNumber: true } },
 };
 
-// Swaps the raw cover relations for a single coverImageUrl (or null).
-function withCover({ mediaAssets, updates, ...project }) {
+// Swaps the raw cover relations for a single coverImageUrl (or null), and the
+// estimate versions for one estimatedBudget figure: the finalized version's
+// total, else the draft's (estimatedBudgetIsDraft), else null - "no estimate
+// yet". The client-assigned budget is the separate clientBudget column.
+function withCover({ mediaAssets, updates, estimateVersions, ...project }) {
   const fromLibrary = mediaAssets?.[0]?.url;
   const fromUpdate = updates?.[0]?.mediaUrls.find((u) => IMAGE_URL_PATTERN.test(u));
-  return { ...project, coverImageUrl: fromLibrary || fromUpdate || null };
+  const finalized = estimateVersions?.find((v) => v.status === 'FINALIZED');
+  const draft = estimateVersions?.find((v) => v.status === 'DRAFT');
+  const source = finalized || draft;
+  return {
+    ...project,
+    coverImageUrl: fromLibrary || fromUpdate || null,
+    estimatedBudget: source ? source.estimatedTotal : null,
+    estimatedBudgetIsDraft: Boolean(!finalized && draft),
+  };
 }
 
 // Validates a { name, email, password } account typed into the create form.
-// Returns { error } or { account } with a lowercased email.
-function parseNewAccount(raw, label) {
-  const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
-  const email = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+// Returns { error } or { account } with a lowercased email. These accounts are
+// created already verified, so the address must at least be able to receive mail.
+async function parseNewAccount(raw, label) {
+  const name = typeof raw?.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ') : '';
   const password = typeof raw?.password === 'string' ? raw.password : '';
-  if (!name || !EMAIL_PATTERN.test(email)) {
-    return { error: `The new ${label} needs a name and a valid email` };
+  if (!name || name.length > 120) {
+    return { error: `The new ${label} needs a name of up to 120 characters` };
   }
-  const weak = passwordProblem(password);
+  const checked = await checkDeliverableEmail(raw?.email);
+  if (!checked.ok) return { error: `The new ${label}'s email: ${checked.error.charAt(0).toLowerCase()}${checked.error.slice(1)}` };
+  const { email } = checked;
+  const weak = passwordProblem(password, { email, name });
   if (weak) {
     const Label = label.charAt(0).toUpperCase() + label.slice(1);
     return { error: `${Label} password: ${weak.charAt(0).toLowerCase()}${weak.slice(1)}` };
@@ -108,7 +136,9 @@ function parseGps(body) {
 // part-way never leaves a half-made project behind.
 //
 // Body:
-//   name, address, startDate, expectedCompletionDate, budgetEstimate  (required)
+//   name, address, startDate, expectedCompletionDate                  (required)
+//   (No budget: the estimate comes from the BOQ wizard afterwards, and the
+//    client-assigned budget is set separately - see routes/budget.js.)
 //   gpsLat, gpsLng                                                    (optional)
 //   clientId  - an existing CLIENT user, or
 //   newClient - { name, email, password } to create one (always role CLIENT)
@@ -123,23 +153,19 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
 
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const address = typeof body.address === 'string' ? body.address.trim() : '';
-    if (!name || !address || !body.startDate || !body.expectedCompletionDate || body.budgetEstimate === undefined || body.budgetEstimate === '') {
-      return res.status(400).json({ error: 'name, address, startDate, expectedCompletionDate and budgetEstimate are required' });
+    if (!name || !address || !body.startDate || !body.expectedCompletionDate) {
+      return res.status(400).json({ error: 'name, address, startDate and expectedCompletionDate are required' });
     }
     if (name.length > 120) return res.status(400).json({ error: 'name must be 120 characters or fewer' });
+    if (address.length > ADDRESS_MAX) return res.status(400).json({ error: `address must be ${ADDRESS_MAX} characters or fewer` });
 
-    const startDate = new Date(body.startDate);
-    const expectedCompletionDate = new Date(body.expectedCompletionDate);
-    if (Number.isNaN(startDate.getTime()) || Number.isNaN(expectedCompletionDate.getTime())) {
-      return res.status(400).json({ error: 'startDate and expectedCompletionDate must be valid dates' });
+    const startDate = parseProjectDate(body.startDate);
+    const expectedCompletionDate = parseProjectDate(body.expectedCompletionDate);
+    if (!startDate || !expectedCompletionDate) {
+      return res.status(400).json({ error: 'startDate and expectedCompletionDate must be valid dates between 2000 and 2100' });
     }
     if (expectedCompletionDate < startDate) {
       return res.status(400).json({ error: 'expectedCompletionDate cannot be before startDate' });
-    }
-
-    const budget = Number(body.budgetEstimate);
-    if (!Number.isFinite(budget) || budget < 0) {
-      return res.status(400).json({ error: 'budgetEstimate must be a number of 0 or more' });
     }
 
     const gps = parseGps(body);
@@ -178,31 +204,34 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
 
     let newClient = null;
     if (hasExisting) {
-      const client = await prisma.user.findUnique({ where: { id: String(body.clientId) }, select: { id: true, role: true } });
+      const client = await prisma.user.findUnique({ where: { id: String(body.clientId) }, select: { id: true, role: true, isActive: true } });
       if (!client || client.role !== 'CLIENT') {
         return res.status(400).json({ error: 'clientId must be an existing client' });
+      }
+      if (!client.isActive) {
+        return res.status(400).json({ error: 'That client account is deactivated' });
       }
       // Engineers only ever see (and may only pick) clients of their own projects.
       if (isEngineer && !(await clientIdsForEngineer(req.user.userId)).includes(client.id)) {
         return res.status(403).json({ error: 'You can only choose a client from your own projects' });
       }
     } else {
-      const parsed = parseNewAccount(body.newClient, 'client');
+      const parsed = await parseNewAccount(body.newClient, 'client');
       if (parsed.error) return res.status(400).json({ error: parsed.error });
       const { name: clientName, email, password } = parsed.account;
-      if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
+      if (await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } })) {
         return res.status(409).json({ error: 'A user with that email already exists - choose them as an existing client instead' });
       }
       // bcrypt cost 12, same as registration. Role is fixed to CLIENT: an
       // engineer can never create an ADMIN or ENGINEER account this way.
-      newClient = { name: clientName, email, passwordHash: await bcrypt.hash(password, 12), role: 'CLIENT' };
+      newClient = { name: clientName, email, passwordHash: await bcrypt.hash(password, 12), role: 'CLIENT', emailVerified: true };
     }
 
     const engineerIds = isEngineer ? [req.user.userId] : Array.isArray(body.engineerIds) ? [...new Set(body.engineerIds.map(String))] : [];
     if (!isEngineer && engineerIds.length) {
-      const found = await prisma.user.count({ where: { id: { in: engineerIds }, role: 'ENGINEER' } });
+      const found = await prisma.user.count({ where: { id: { in: engineerIds }, role: 'ENGINEER', isActive: true } });
       if (found !== engineerIds.length) {
-        return res.status(400).json({ error: 'engineerIds must all be existing engineers' });
+        return res.status(400).json({ error: 'engineerIds must all be existing, active engineers' });
       }
     }
 
@@ -213,25 +242,30 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
       if (isEngineer) {
         return res.status(403).json({ error: 'Only an admin can create engineer accounts' });
       }
-      const parsed = parseNewAccount(body.newEngineer, 'engineer');
+      const parsed = await parseNewAccount(body.newEngineer, 'engineer');
       if (parsed.error) return res.status(400).json({ error: parsed.error });
       const { name: engineerName, email, password } = parsed.account;
       if (newClient && newClient.email === email) {
         return res.status(400).json({ error: 'The new client and the new engineer need different emails' });
       }
-      if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
+      if (await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } })) {
         return res.status(409).json({ error: 'A user with that email already exists - choose them as an existing engineer instead' });
       }
       // Role fixed to ENGINEER; bcrypt cost 12 as everywhere else.
-      newEngineer = { name: engineerName, email, passwordHash: await bcrypt.hash(password, 12), role: 'ENGINEER' };
+      newEngineer = { name: engineerName, email, passwordHash: await bcrypt.hash(password, 12), role: 'ENGINEER', emailVerified: true };
     }
+
+    // Project-level contingency/tax start from the configured defaults.
+    const rules = await loadRules();
+    const contingencyPct = rules.get('DEFAULT_CONTINGENCY_PCT') ?? 0;
+    const taxPct = rules.get('DEFAULT_TAX_PCT') ?? 0;
 
     const project = await prisma.$transaction(async (tx) => {
       const clientId = newClient ? (await tx.user.create({ data: newClient, select: { id: true } })).id : String(body.clientId);
       if (newEngineer) {
         engineerIds.push((await tx.user.create({ data: newEngineer, select: { id: true } })).id);
       }
-      return tx.project.create({
+      const created = await tx.project.create({
         data: {
           name,
           address,
@@ -240,13 +274,17 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), enforceP
           clientId,
           startDate,
           expectedCompletionDate,
-          budgetEstimate: budget,
+          contingencyPct,
+          taxPct,
           createdById: req.user.userId,
           engineers: { create: engineerIds.map((engineerId) => ({ engineerId })) },
           cameras: { create: cameras },
         },
         include: { ...PROJECT_DETAIL_INCLUDE, cameras: true },
       });
+      // The three phases (with default task templates) exist from the start.
+      await ensureProjectPhases(tx, created.id);
+      return created;
     });
 
     res.status(201).json(project);
@@ -354,8 +392,11 @@ router.get('/:id', authenticateToken, async (req, res) => {
 // changes. The client and engineer list are not edited here (engineers are
 // added via /assign-engineer).
 //
-// Body: name, address, startDate, expectedCompletionDate, budgetEstimate,
+// Body: name, address, startDate, expectedCompletionDate,
 //       gpsLat + gpsLng (both null to clear), status
+// Budgets are not edited here: the client-assigned budget has its own
+// endpoint with history (PUT /api/projects/:id/budget/client), and the
+// estimated budget only ever comes from an estimate version.
 router.put('/:id', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (req, res) => {
   try {
     const body = req.body || {};
@@ -382,12 +423,15 @@ router.put('/:id', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async 
     if (data.name && data.name.length > 120) {
       return res.status(400).json({ error: 'name must be 120 characters or fewer' });
     }
+    if (data.address && data.address.length > ADDRESS_MAX) {
+      return res.status(400).json({ error: `address must be ${ADDRESS_MAX} characters or fewer` });
+    }
 
     for (const field of ['startDate', 'expectedCompletionDate']) {
       if (body[field] === undefined) continue;
-      const date = new Date(body[field]);
-      if (body[field] === null || body[field] === '' || Number.isNaN(date.getTime())) {
-        return res.status(400).json({ error: `${field} must be a valid date` });
+      const date = parseProjectDate(body[field]);
+      if (!date) {
+        return res.status(400).json({ error: `${field} must be a valid date between 2000 and 2100` });
       }
       data[field] = date;
     }
@@ -398,12 +442,9 @@ router.put('/:id', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async 
       return res.status(400).json({ error: 'expectedCompletionDate cannot be before startDate' });
     }
 
-    if (body.budgetEstimate !== undefined) {
-      const budget = body.budgetEstimate === null || body.budgetEstimate === '' ? NaN : Number(body.budgetEstimate);
-      if (!Number.isFinite(budget) || budget < 0) {
-        return res.status(400).json({ error: 'budgetEstimate must be a number of 0 or more' });
-      }
-      data.budgetEstimate = budget;
+    // Refused rather than silently ignored, so an old client can't think it saved.
+    if (body.budgetEstimate !== undefined || body.clientBudget !== undefined) {
+      return res.status(400).json({ error: "Budgets are not edited here. Set the client budget from the project's Budget page." });
     }
 
     if (body.gpsLat !== undefined || body.gpsLng !== undefined) {
@@ -525,15 +566,18 @@ router.post('/:id/assign-engineer', authenticateToken, authorizeRole('ADMIN'), a
     if (!project) return res.status(404).json({ error: 'Project not found' });
 
     // Only an ENGINEER account can be assigned - never a client or an admin.
-    const engineer = await prisma.user.findUnique({ where: { id: String(engineerId) }, select: { role: true } });
+    const engineer = await prisma.user.findUnique({ where: { id: String(engineerId) }, select: { role: true, isActive: true } });
     if (!engineer || engineer.role !== 'ENGINEER') {
       return res.status(400).json({ error: 'engineerId must be an existing engineer' });
+    }
+    if (!engineer.isActive) {
+      return res.status(400).json({ error: 'That engineer account is deactivated' });
     }
 
     const projectEngineer = await prisma.projectEngineer.create({
       data: {
         projectId: req.params.id,
-        engineerId
+        engineerId: String(engineerId)
       }
     });
 

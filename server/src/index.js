@@ -45,6 +45,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/projects', require('./routes/projects'));
 app.use('/api/users', require('./routes/users'));
+app.use('/api/admin', require('./routes/admin'));
 app.use('/api/projects/:id/updates', require('./routes/updates'));
 app.use('/api/projects/:id/materials', require('./routes/materials'));
 app.use('/api/projects/:id/chat', require('./routes/chat'));
@@ -55,6 +56,17 @@ app.use('/api/projects/:id/attendance', require('./routes/attendance'));
 app.use('/api/projects/:id/analytics', require('./routes/analytics'));
 app.use('/api/projects/:id/reports', require('./routes/reports'));
 app.use('/api/projects/:id/media', require('./routes/media'));
+app.use('/api/projects/:id/budget', require('./routes/budget'));
+app.use('/api/projects/:id/prices', require('./routes/projectPrices'));
+app.use('/api/projects/:id/estimate', require('./routes/estimateInputs'));
+app.use('/api/projects/:id/boq', require('./routes/boq'));
+app.use('/api/projects/:id/costs', require('./routes/estimateCosts'));
+app.use('/api/projects/:id/versions', require('./routes/estimateVersions'));
+app.use('/api/projects/:id/actuals', require('./routes/actualExpenses'));
+
+// Company-wide material catalog (prices + history).
+app.use('/api/catalog', require('./routes/catalog'));
+app.use('/api/estimation-rules', require('./routes/estimationRules'));
 
 // Camera streaming/recording are addressed by camera id, not nested under project.
 app.use('/api/cameras', require('./routes/cameraStream'));

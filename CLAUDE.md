@@ -12,7 +12,7 @@ server/       Node 20 + Express 4 API                  (npm workspace)
 ai-service/   Python 3.10/3.11 + FastAPI ML microservice (standalone, not an npm workspace)
 ```
 
-- **client/** — React 18, Vite, Axios, `socket.io-client`, Recharts. No router library: views switch manually via state in `App.jsx`. No CSS framework — hand-written design tokens in `src/styles/`. State lives in React Context (`AuthContext`), not Redux/Zustand.
+- **client/** — React 18, Vite, Axios, `socket.io-client`, Recharts. No router library: a ~50-line history-based helper (`src/router.jsx`) gives the public pages and `/app/*` real URLs; inside the app, views still switch via state in `App.jsx`. No CSS framework — hand-written design tokens in `src/styles/`. State lives in React Context (`AuthContext`), not Redux/Zustand.
 - **server/** — Express 4, CommonJS (`require`/`module.exports`). Prisma 5 ORM over PostgreSQL 15 (`prisma/schema.prisma`, 14 models). Socket.io for realtime (chat, safety alerts, attendance). AWS SDK v3 for S3/MinIO file storage. `node-cron` for scheduled report generation. `ffmpeg` for RTSP camera relay/clip recording.
 - **ai-service/** — FastAPI, bound to localhost only, never exposed to the browser. Ultralytics YOLOv8 + PyTorch for PPE safety detection; DeepFace/ArcFace for facial-recognition attendance; OpenCV for frame handling. **Must run on Python 3.10 or 3.11** — `deepface` pulls in TensorFlow, which has no wheels for 3.12+, so facial recognition cannot run on newer Python at all.
 
@@ -33,7 +33,7 @@ Do not introduce a new architectural pattern (a router library, a state-manageme
 - `ai-service/` targets Python 3.10/3.11 syntax and dependency compatibility — do not use constructs or packages that require 3.12+.
 - React components are functional with hooks; there is no class-component code to match.
 - Keep the existing file-per-resource convention: one route file per resource in `server/src/routes/`, one service class/module per ML capability in `ai-service/services/`, one page per view in `client/src/pages/`.
-- Prisma `Decimal` fields (`budgetEstimate`, `quantity`, `unitCost`, `confidenceScore`, `matchConfidence`) come back as `Decimal` objects, not plain JS numbers — handle that explicitly rather than assuming numeric operators work.
+- Prisma `Decimal` fields (`clientBudget`, `quantity`, `unitCost`, `confidenceScore`, `matchConfidence`, and every money/quantity column of the estimation models) come back as `Decimal` objects, not plain JS numbers — handle that explicitly rather than assuming numeric operators work.
 - Prefer the existing shared Prisma client (`server/src/utils/prisma.js`) over `new PrismaClient()` per file. (A few older files, e.g. `auth.js`, still instantiate their own — don't copy that into new code.)
 - Comments should explain *why*, not *what* — this matches the existing codebase's style (see the extensive rationale comments in `safetyDetection.js`, `cameraSource.js`, `internalAuth.js`).
 
@@ -51,7 +51,7 @@ Do not introduce a new architectural pattern (a router library, a state-manageme
 
 ## 4. Testing
 
-**There is no Jest, Vitest, Mocha, or pytest in this repo.** Do not introduce one to "properly" test something unless explicitly asked — testing here works through three existing mechanisms:
+**There is no Jest, Vitest, Mocha, or pytest in this repo.** Do not introduce one to "properly" test something unless explicitly asked — testing here works through these existing mechanisms (plus pure-logic unit tests for the estimation module in `server/tests/unit/`, run with Node's built-in runner via `npm run test:unit` — no dependency):
 
 1. **`server/tests/e2e.postman_collection.json`**, run via `npm run test:e2e` (`server/scripts/run-e2e.js`). This reseeds the database (`scripts/seed-comprehensive.js`) and requires the dev server to already be running. Never point it at a database with data you care about. Extend it (via `server/scripts/build-postman-collection.js`) when adding a new API endpoint.
 2. **`ai-service/test_integration.py`**, a dependency-ordered check (environment → dataset → camera → model → inference → stream service → Node API). A stage whose dependency is unavailable reports `SKIP`, not `FAIL` — that's expected, not a bug. Extend its stage list for new AI-service logic.

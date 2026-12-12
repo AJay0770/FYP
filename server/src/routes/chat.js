@@ -4,6 +4,7 @@ const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { userHasProjectAccess } = require('../utils/projectAccess');
 const { generatePresignedUrl, getPublicUrl } = require('../utils/s3');
+const { checkPresign } = require('../utils/uploads');
 
 // Chat attachments are documents and photos, not site media, so the allowed set
 // is broader than the site-update presign (which is images/video only).
@@ -49,27 +50,15 @@ router.get('/history', authenticateToken, async (req, res) => {
 router.post('/presign', authenticateToken, async (req, res) => {
   try {
     const { id: projectId } = req.params;
-    const { fileName, contentType, fileSize } = req.body;
-
-    if (!fileName || !contentType) {
-      return res.status(400).json({ error: 'fileName and contentType are required' });
-    }
+    const checked = checkPresign(req.body, { allowed: ALLOWED_EXTENSIONS, maxBytes: MAX_FILE_SIZE_BYTES, maxLabel: '25MB' });
+    if (checked.error) return res.status(400).json({ error: checked.error });
 
     const hasAccess = await userHasProjectAccess(projectId, req.user);
     if (!hasAccess) {
       return res.status(404).json({ error: 'Project not found' });
     }
 
-    const ext = fileName.split('.').pop()?.toLowerCase();
-    if (!ext || !ALLOWED_EXTENSIONS.includes(ext)) {
-      return res.status(400).json({ error: `Unsupported file type: .${ext || 'unknown'}` });
-    }
-
-    if (fileSize !== undefined && fileSize > MAX_FILE_SIZE_BYTES) {
-      return res.status(400).json({ error: 'File exceeds maximum size of 25MB' });
-    }
-
-    const { presignedUrl, key } = await generatePresignedUrl(fileName, contentType);
+    const { presignedUrl, key } = await generatePresignedUrl(checked.fileName, checked.contentType);
     res.json({ presignedUrl, publicUrl: getPublicUrl(key) });
   } catch (err) {
     console.error('Chat presign error:', err);

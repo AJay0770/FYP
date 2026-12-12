@@ -39,6 +39,12 @@ function run(command, args) {
   const values = [
     { key: 'baseUrl', value: seed.baseUrl, enabled: true },
     { key: 'internalToken', value: seed.internalToken, enabled: true },
+    // Media URLs must point into our own bucket (utils/uploads.js), so tests
+    // build them from the same endpoint/bucket the server uses.
+    // Lets the billing tests sign webhook callbacks the way the provider would.
+    // newman-env.json is gitignored (it already holds tokens and the internal token).
+    { key: 'easypaisaKey', value: process.env.EASYPAISA_API_KEY || '', enabled: true },
+    { key: 'storagePrefix', value: `${(process.env.AWS_S3_ENDPOINT || '').replace(/\/$/, '')}/${process.env.AWS_S3_BUCKET}/`, enabled: true },
     ...Object.entries(seed.tokens).map(([key, value]) => ({ key, value, enabled: true })),
     ...Object.entries(seed.ids).map(([key, value]) => ({ key, value, enabled: true })),
   ];

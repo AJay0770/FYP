@@ -4,35 +4,26 @@ const prisma = require('../utils/prisma');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { generatePresignedUrl, getPublicUrl } = require('../utils/s3');
 const { isEngineerAssigned, userHasProjectAccess } = require('../utils/projectAccess');
+const { checkPresign, isStoredObjectUrl, mediaKindOf } = require('../utils/uploads');
 
 const ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png', 'mp4', 'mov'];
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
+const DESCRIPTION_MAX = 5000;
+const MAX_MEDIA_PER_UPDATE = 20;
 
 // POST /api/projects/:id/updates/presign (ENGINEER only, must be assigned)
 router.post('/presign', authenticateToken, authorizeRole('ENGINEER'), async (req, res) => {
   try {
     const { id: projectId } = req.params;
-    const { fileName, contentType, fileSize } = req.body;
-
-    if (!fileName || !contentType) {
-      return res.status(400).json({ error: 'fileName and contentType are required' });
-    }
+    const checked = checkPresign(req.body, { allowed: ALLOWED_EXTENSIONS, maxBytes: MAX_FILE_SIZE_BYTES, maxLabel: '50MB' });
+    if (checked.error) return res.status(400).json({ error: checked.error });
 
     const assigned = await isEngineerAssigned(projectId, req.user.userId);
     if (!assigned) {
       return res.status(403).json({ error: 'Forbidden: not assigned to this project' });
     }
 
-    const ext = fileName.split('.').pop()?.toLowerCase();
-    if (!ext || !ALLOWED_EXTENSIONS.includes(ext)) {
-      return res.status(400).json({ error: `Unsupported file type: .${ext || 'unknown'}` });
-    }
-
-    if (fileSize !== undefined && fileSize > MAX_FILE_SIZE_BYTES) {
-      return res.status(400).json({ error: 'File exceeds maximum size of 50MB' });
-    }
-
-    const { presignedUrl, key } = await generatePresignedUrl(fileName, contentType);
+    const { presignedUrl, key } = await generatePresignedUrl(checked.fileName, checked.contentType);
     const publicUrl = getPublicUrl(key);
 
     res.json({ presignedUrl, publicUrl });
@@ -51,9 +42,23 @@ router.post('/', authenticateToken, authorizeRole('ENGINEER'), async (req, res) 
     if (typeof description !== 'string' || !description.trim()) {
       return res.status(400).json({ error: 'description is required' });
     }
+    if (description.trim().length > DESCRIPTION_MAX) {
+      return res.status(400).json({ error: `description must be ${DESCRIPTION_MAX} characters or fewer` });
+    }
     if (mediaUrls !== undefined && (!Array.isArray(mediaUrls) || !mediaUrls.every((u) => typeof u === 'string'))) {
       return res.status(400).json({ error: 'mediaUrls must be a list of URLs' });
     }
+    const urls = mediaUrls || [];
+    if (urls.length > MAX_MEDIA_PER_UPDATE) {
+      return res.status(400).json({ error: `An update can have at most ${MAX_MEDIA_PER_UPDATE} files` });
+    }
+    // Only files uploaded through the presign above, and only images/videos.
+    if (!urls.every((u) => isStoredObjectUrl(u) && mediaKindOf(u))) {
+      return res.status(400).json({ error: 'mediaUrls must be images or videos uploaded to this project' });
+    }
+    // Recorded from the files themselves, so the feed can label video updates.
+    const kinds = new Set(urls.map(mediaKindOf));
+    const mediaType = kinds.size > 1 ? 'MIXED' : kinds.has('VIDEO') ? 'VIDEO' : 'IMAGE';
 
     const assigned = await isEngineerAssigned(projectId, req.user.userId);
     if (!assigned) {
@@ -64,8 +69,9 @@ router.post('/', authenticateToken, authorizeRole('ENGINEER'), async (req, res) 
       data: {
         projectId,
         engineerId: req.user.userId,
-        description,
-        mediaUrls: mediaUrls || [],
+        description: description.trim(),
+        mediaUrls: urls,
+        mediaType,
       },
     });
 

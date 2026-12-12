@@ -1,0 +1,100 @@
+/* Dashboard layouts: portfolio (DashboardPage) and project Overview (AnalyticsDashboard). */
+
+.dashboard,
+.project-dashboard { display: flex; flex-direction: column; }
+
+/* KPI row: five tiles on wide screens, wrapping down to two / one. */
+.dash-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.dash-kpis .ds-stat { padding: var(--space-4) var(--space-5); box-shadow: var(--shadow-sm); }
+.dash-kpis .ds-stat:hover { transform: none; }
+.dash-kpis .ds-stat__icon { width: 36px; height: 36px; border-radius: var(--radius-button); }
+.dash-kpis .ds-stat__value { font-size: 1.625rem; }
+
+.dash-grid { display: grid; gap: var(--space-5); align-items: start; }
+.dash-grid > .ds-card,
+.dash-stack > .ds-card { margin-bottom: 0; }
+.dash-grid + .dash-grid { margin-top: var(--space-5); }
+.dashboard > .dash-grid { margin-bottom: var(--space-5); }
+.dash-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dash-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* Side panels in a row keep their lists scannable without stretching the page. */
+.dash-grid--3 .dash-list { max-height: 420px; overflow-y: auto; }
+.dash-grid--2-1 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.dash-grid--1-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.dash-grid--tight { gap: var(--space-4); }
+.dash-stack { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+
+.dash-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-3); margin: var(--space-2) 0 var(--space-3); }
+.dash-section-head__title { margin: 0; font-size: 1.0625rem; font-weight: 600; }
+.dash-section-head__sub { margin: 2px 0 0; font-size: var(--text-small); color: var(--text-muted); }
+
+.chart-title { margin: 0 0 var(--space-2); font-size: var(--text-small); font-weight: 600; color: var(--text-strong-muted); }
+
+/* Table cells */
+.dash-project-cell { display: flex; flex-direction: column; min-width: 0; }
+.dash-project-cell strong { font-weight: 600; }
+.dash-progress-cell { display: flex; align-items: center; gap: var(--space-2); min-width: 120px; }
+.dash-progress-cell .ds-num { font-size: var(--text-small); color: var(--text-muted); min-width: 34px; text-align: right; }
+.summary-overdue { color: var(--danger-text) !important; font-weight: 600; }
+
+/* Clickable lists (needs attention, recent alerts) */
+.dash-list { list-style: none; margin: 0; padding: var(--space-2); }
+.dash-list li + li { border-top: 1px solid var(--border); }
+.dash-list__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  border: none;
+  border-radius: var(--radius-button);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+.dash-list__item:hover { background: var(--surface-muted); }
+.dash-list__icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-button); flex-shrink: 0; }
+.dash-list__icon--danger { background: var(--danger-soft); color: var(--danger-text); }
+.dash-list__icon--warning { background: var(--warning-soft); color: var(--warning-text); }
+.dash-list__icon--neutral { background: var(--surface-sunken); color: var(--text-strong-muted); }
+.dash-list__text { display: flex; flex-direction: column; min-width: 0; flex: 1; font-size: var(--text-secondary); }
+.dash-list__text strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-list__text span { font-size: var(--text-small); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-list__chevron { color: var(--border-hover); }
+
+/* Project summary card */
+.summary-list { margin: 0; display: flex; flex-direction: column; }
+.summary-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 10px 0; border-bottom: 1px solid var(--border); font-size: var(--text-secondary); }
+.summary-row:first-child { padding-top: 0; }
+.summary-row dt { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-muted); }
+.summary-row dt .ds-icon { color: var(--accent-strong); }
+.summary-row dd { margin: 0; font-weight: 600; text-align: right; }
+.summary-money { font-size: 1rem; }
+.summary-progress { margin-top: var(--space-4); }
+.summary-progress__row { display: flex; justify-content: space-between; font-size: var(--text-small); font-weight: 600; margin-bottom: 6px; }
+.summary-progress__note { margin: 6px 0 0; }
+
+@media (max-width: 1199px) {
+  .dash-grid--2-1,
+  .dash-grid--1-2 { grid-template-columns: minmax(0, 1fr); }
+  .dash-grid--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 1023px) {
+  .dash-grid--2,
+  .dash-grid--3 { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .dash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+  .dash-kpis .ds-stat { padding: var(--space-3); gap: var(--space-2); flex-direction: column; }
+  .dash-kpis .ds-stat__value { font-size: 1.375rem; }
+}

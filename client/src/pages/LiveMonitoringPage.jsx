@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useContext } from 'react'
 import api from '../api/axios'
 import { AuthContext } from '../context/AuthContext'
-import { Badge, Button, Card, EmptyState, Input, Modal, Select, Skeleton, statusVariant } from '../components/ui'
+import { Badge, Button, Card, EmptyState, Icon, Input, Modal, Select, Skeleton, statusVariant } from '../components/ui'
 import useCameraDevice, { deviceLabel, deviceNoun, holderLabel, sourceHint } from '../components/useCameraDevice'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api'
@@ -151,9 +151,9 @@ function CameraTile({ cam, projectId, token, canEditSource, onCameraUpdated }) {
   }
 
   return (
-    <div>
-      <div className="ds-row" style={{ justifyContent: 'space-between', marginBottom: 'var(--space-sm)' }}>
-        <div>
+    <div className="camera-tile">
+      <div className="camera-tile__head">
+        <div className="camera-tile__name">
           <strong>{cam.name}</strong>
           <div className="ds-caption">
             {zoneLabel}
@@ -171,6 +171,7 @@ function CameraTile({ cam, projectId, token, canEditSource, onCameraUpdated }) {
 
       {/* ▼ EDIT: the video box of each camera tile and its "webcam free / in use" messages */}
       <div className="camera-tile__frame">
+        {showStream && <span className="camera-tile__live" aria-hidden="true"><span />Live</span>}
         {showStream ? (
           /*
            * <img> cannot send an Authorization header, so the token is
@@ -186,29 +187,32 @@ function CameraTile({ cam, projectId, token, canEditSource, onCameraUpdated }) {
             onError={() => setStreamFailed(true)}
           />
         ) : (
-          <p className="camera-tile__placeholder">{placeholder}</p>
+          <p className="camera-tile__placeholder">
+            <Icon name={device.local ? 'webcam' : 'wifi-off'} size={22} />
+            <span>{placeholder}</span>
+          </p>
         )}
       </div>
 
-      <div className="ds-row" style={{ marginTop: 'var(--space-sm)' }}>
+      <div className="camera-tile__controls">
         {device.local ? (
           canControl && (
             <>
               {deviceState === 'free' && (
-                <Button size="sm" onClick={() => changeDevice('assign')} disabled={device.busy}>
+                <Button size="sm" icon="webcam" onClick={() => changeDevice('assign')} disabled={device.busy}>
                   Use {noun} here
                 </Button>
               )}
               {deviceState === 'elsewhere' && (
-                <Button size="sm" onClick={() => setConfirmMove(true)} disabled={device.busy}>
+                <Button size="sm" icon="webcam" onClick={() => setConfirmMove(true)} disabled={device.busy}>
                   Move {noun} here
                 </Button>
               )}
               {deviceState === 'here' && streamFailed && (
-                <Button size="sm" onClick={() => setStreamFailed(false)}>Retry</Button>
+                <Button size="sm" icon="refresh-cw" onClick={() => setStreamFailed(false)}>Retry</Button>
               )}
               {deviceState === 'here' && (
-                <Button size="sm" variant="secondary" onClick={() => changeDevice('release')} disabled={device.busy}>
+                <Button size="sm" variant="secondary" icon="square" onClick={() => changeDevice('release')} disabled={device.busy}>
                   Release {noun}
                 </Button>
               )}
@@ -217,6 +221,7 @@ function CameraTile({ cam, projectId, token, canEditSource, onCameraUpdated }) {
         ) : streamStopped || streamFailed ? (
           <Button
             size="sm"
+            icon="play"
             onClick={() => {
               setStreamStopped(false)
               setStreamFailed(false)
@@ -225,20 +230,22 @@ function CameraTile({ cam, projectId, token, canEditSource, onCameraUpdated }) {
             Start feed
           </Button>
         ) : (
-          <Button size="sm" variant="secondary" onClick={() => setStreamStopped(true)}>Stop feed</Button>
+          <Button size="sm" variant="secondary" icon="pause" onClick={() => setStreamStopped(true)}>Stop feed</Button>
         )}
 
         {(!device.local || deviceState === 'here') && (
-          <Button size="sm" variant="secondary" onClick={recordClip} disabled={recording}>
+          <Button size="sm" variant="secondary" icon="video" onClick={recordClip} disabled={recording}>
             {recording ? 'Recording 30s…' : 'Record 30s clip'}
           </Button>
         )}
         {clip?.url && (
-          <a href={clip.url} target="_blank" rel="noreferrer">Download clip</a>
+          <a className="camera-tile__clip" href={clip.url} target="_blank" rel="noreferrer">
+            <Icon name="download" size={15} />Download clip
+          </a>
         )}
         {clip?.error && <span className="ds-field__error">{clip.error}</span>}
         {canEditSource && !edit && (
-          <Button size="sm" variant="ghost" onClick={() => setEdit({ value: cam.rtspUrl, error: '' })}>
+          <Button size="sm" variant="ghost" icon="pencil" onClick={() => setEdit({ value: cam.rtspUrl, error: '' })}>
             Change source
           </Button>
         )}
@@ -255,7 +262,7 @@ function CameraTile({ cam, projectId, token, canEditSource, onCameraUpdated }) {
 
       {canEditSource && edit && (
         <form
-          style={{ marginTop: 'var(--space-sm)' }}
+          className="camera-tile__source-form"
           onSubmit={(e) => {
             e.preventDefault()
             saveSource(edit.value.trim())

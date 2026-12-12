@@ -12,10 +12,15 @@ const ZONES = ['ENTRANCE', 'WORK_AREA', 'STORAGE'];
 router.post('/', authenticateToken, async (req, res) => {
   try {
     const { id: projectId } = req.params;
-    const { name, zone, rtspUrl } = req.body;
+    const { zone, rtspUrl } = req.body || {};
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
 
     if (!name || !zone || !rtspUrl) {
       return res.status(400).json({ error: 'name, zone, and rtspUrl are required' });
+    }
+    // Same limit as cameras added during project creation.
+    if (name.length > 80) {
+      return res.status(400).json({ error: 'name must be 80 characters or fewer' });
     }
 
     if (!ZONES.includes(zone)) {

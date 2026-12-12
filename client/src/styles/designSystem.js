@@ -31,6 +31,10 @@ export const colors = {
   accentStrong: '#8A6B1F', // accent text on light, 5.0:1 on white
   accentSoft: 'rgba(201, 165, 76, 0.12)',
   chartGold: '#A8862F', // gold chart marks on white, 3.4:1
+  // Second categorical slot. Validated with dataviz validate_palette.js against
+  // chartGold on white: CVD ΔE 24.5, normal ΔE 26.8, both >= 3:1. (Slate failed:
+  // too dark and too grey to read as its own series.)
+  chartSteel: '#2F6FBF',
   slate: '#3A3A40',
 
   success: '#16A34A',
@@ -76,7 +80,12 @@ export const spacing = { 1: '4px', 2: '8px', 3: '12px', 4: '16px', 6: '24px', 8:
   // Legacy keys.
   xs: '4px', sm: '8px', md: '16px', lg: '24px', xl: '32px', xxl: '48px' }
 
-export const radius = { input: '8px', button: '12px', card: '16px', hero: '24px', full: '999px' }
+export const radius = { input: '8px', button: '8px', card: '12px', hero: '16px', full: '999px' }
+
+export const controlSizes = { sm: 32, md: 40, lg: 48 }
+
+// 16 inline/nav, 18 card headers, 20 KPI tiles.
+export const iconSizes = { sm: 16, md: 18, lg: 20 }
 
 export const shadows = {
   sm: '0 1px 2px rgba(22, 23, 27, 0.05)',
@@ -88,12 +97,12 @@ export const motion = { ease: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fast: 150, base:
 
 export const breakpoints = { mobile: '375px', tablet: '768px', laptop: '1024px', desktop: '1280px', wide: '1440px' }
 
-// Chart palette, categorical order. Gold leads and pairs with charcoal slate
-// (received vs consumed) - a light/dark pair that survives colour-vision
-// deficiencies and greyscale printing. Amber (warning) is left out of the
-// first slots because it is too close to gold to tell apart.
-// ▼ EDIT: chart colours (bars/lines in Analytics). Keep in sync with tokens.css
-export const chartColors = [colors.chartGold, colors.slate, colors.info, colors.textMuted, colors.danger]
+// Chart palette, categorical order - assign in this order, never cycled.
+// Gold leads, steel blue second (received vs consumed). Amber (warning) is
+// left out because it is too close to gold to tell apart. Single-series
+// charts use slot 0 only and need no legend.
+// ▼ EDIT: chart colours (bars/lines in Analytics). Re-run the dataviz validator if you change them
+export const chartColors = [colors.chartGold, colors.chartSteel, colors.info, colors.textMuted, colors.danger]
 
 export const chartTheme = {
   grid: colors.border,
@@ -106,4 +115,4 @@ export const chartTheme = {
   cursor: 'rgba(201, 165, 76, 0.08)',
 }
 
-export default { colors, typography, spacing, radius, shadows, motion, breakpoints, chartColors, chartTheme }
+export default { colors, typography, spacing, radius, controlSizes, iconSizes, shadows, motion, breakpoints, chartColors, chartTheme }

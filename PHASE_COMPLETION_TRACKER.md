@@ -66,7 +66,7 @@
 **Status:** 100% - Full project CRUD with role-based access
 
 ### Requirements Met
-- ✅ Prisma Project model: id, name, gpsLat, gpsLng, address, clientId, startDate, expectedCompletionDate, status (PLANNING/ACTIVE/ON_HOLD/COMPLETED), budgetEstimate, createdById, timestamps
+- ✅ Prisma Project model: id, name, gpsLat, gpsLng, address, clientId, startDate, expectedCompletionDate, status (PLANNING/ACTIVE/ON_HOLD/COMPLETED), clientBudget (was budgetEstimate; estimate now from BOQ versions), createdById, timestamps
 - ✅ Prisma ProjectEngineer join table: projectId, engineerId (many-to-many)
 - ✅ `POST /api/projects` (ADMIN only) - Creates project with optional engineerIds array
 - ✅ `GET /api/projects` - Role-scoped: ADMIN→all, ENGINEER→assigned, CLIENT→owned

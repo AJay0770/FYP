@@ -110,13 +110,12 @@ export default function SafetyAlertsPanel({ projectId }) {
         actions={total > 0 ? <Badge variant="danger">{total}</Badge> : null}
         flush
       >
-        {loading && <p className="ds-muted" style={{ padding: 'var(--space-lg)' }}>Loading alerts…</p>}
         {!loading && error && (
           <p className="ds-field__error" role="alert" style={{ padding: 'var(--space-lg)' }}>{error}</p>
         )}
         {/* ▼ EDIT: safety alerts table - columns in "const columns" above */}
-        {!loading && !error && (
-          <Table columns={columns} rows={alerts} empty="No safety alerts recorded" hover={false} />
+        {!error && (
+          <Table columns={columns} rows={alerts} loading={loading} empty="No safety alerts recorded" hover={false} />
         )}
       </Card>
     </>

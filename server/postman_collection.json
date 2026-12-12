@@ -179,7 +179,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"name\": \"Site A\", \"gpsLat\": 40.7128, \"gpsLng\": -74.0060, \"address\": \"123 Main St\", \"clientId\": \"{{clientId}}\", \"startDate\": \"2026-01-01\", \"expectedCompletionDate\": \"2026-12-31\", \"budgetEstimate\": 100000, \"engineerIds\": []}"
+              "raw": "{\"name\": \"Site A\", \"gpsLat\": 40.7128, \"gpsLng\": -74.0060, \"address\": \"123 Main St\", \"clientId\": \"{{clientId}}\", \"startDate\": \"2026-01-01\", \"expectedCompletionDate\": \"2026-12-31\", \"engineerIds\": []}"
             }
           }
         },

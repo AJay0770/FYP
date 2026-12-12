@@ -11,9 +11,24 @@ model User {
   id            String   @id @default(uuid())
   name          String
   email         String   @unique
-  passwordHash  String
+  // Null for Google-only accounts and for invited engineers who have not yet
+  // set a password - neither can log in with a password until one is set.
+  passwordHash  String?
   role          Role     @default(CLIENT)
   tokenVersion  Int      @default(0)
+  authProvider  AuthProvider @default(LOCAL)
+  googleId      String?  @unique
+  // Self-registered accounts start unverified; admin-created, invited, Google
+  // and pre-existing accounts are verified (the migration backfilled true).
+  emailVerified        Boolean   @default(false)
+  // Only SHA-256 hashes of one-time tokens are stored - the raw token exists
+  // only in the emailed link.
+  emailVerifyTokenHash String?   @unique
+  emailVerifyExpires   DateTime?
+  inviteTokenHash      String?   @unique
+  inviteExpires        DateTime?
+  // Deactivated users can neither log in nor refresh a session.
+  isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -36,6 +51,11 @@ enum Role {
   CLIENT
 }
 
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+}
+
 model Project {
   id                      String   @id @default(uuid())
   name                    String
@@ -47,7 +67,21 @@ model Project {
   startDate               DateTime
   expectedCompletionDate  DateTime
   status                  ProjectStatus @default(PLANNING)
-  budgetEstimate          Decimal
+  // The budget the client assigns (typed in, with history in
+  // ClientBudgetEntry). Migrated from the old `budgetEstimate` column, which
+  // was always user-entered. Deliberately independent of EstimateVersion:
+  // the two are compared, never synced.
+  clientBudget            Decimal?  @db.Decimal(16, 2)
+  estimationStatus        EstimationStatus @default(NOT_STARTED)
+  // Applied once, at estimate level (never per line). Defaults come from
+  // EstimationRule when the project's estimation starts.
+  contingencyPct          Decimal   @default(0) @db.Decimal(7, 3)
+  taxPct                  Decimal   @default(0) @db.Decimal(7, 3)
+  // Optional sanity-check figure only - shown next to the BOQ total, never
+  // used to compute the estimate.
+  benchmarkCostPerSqft    Decimal?  @db.Decimal(14, 2)
+  // Which wizard step the user last reached, so a draft can be resumed.
+  wizardStep              Int       @default(1)
   createdById             String
   createdBy               User     @relation("CreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
   createdAt               DateTime @default(now())
@@ -64,6 +98,24 @@ model Project {
   attendanceRecs  AttendanceRecord[]
   reports         Report[]
   mediaAssets     MediaAsset[]
+
+  // Estimation & budget
+  landDetail        LandDetail?
+  buildingDetail    BuildingDetail?
+  floors            Floor[]
+  rooms             Room[]
+  walls             Wall[]
+  structuralComponents StructuralComponent[]
+  phases            Phase[]
+  boqItems          BoqItem[]
+  laborEstimates    LaborEstimate[]
+  equipmentEstimates EquipmentEstimate[]
+  expenseItems      ExpenseItem[]
+  estimateVersions  EstimateVersion[]
+  clientBudgetEntries ClientBudgetEntry[]
+  actualExpenses    ActualExpense[]
+  materialPriceOverrides ProjectMaterialPrice[]
+  auditLogs         AuditLog[]
 
   @@map("projects")
 }
@@ -119,8 +171,14 @@ model MaterialEntry {
   date      DateTime
   loggedById String
   loggedBy  User     @relation(fields: [loggedById], references: [id], onDelete: Cascade)
+  // Optional link to the BOQ line this delivery/consumption is for, so
+  // estimated vs received vs consumed can be compared per BOQ material.
+  // Unlinked entries are matched to BOQ lines by name instead.
+  boqItemId String?
+  boqItem   BoqItem? @relation(fields: [boqItemId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
 
+  @@index([projectId])
   @@map("material_entries")
 }
 
@@ -240,6 +298,10 @@ model Subscription {
   status            SubscriptionStatus @default(ACTIVE)
   provider          PaymentProvider
   providerReference String
+  // A checkout that has not been paid yet. `plan` only changes when the
+  // payment webhook confirms `pendingReference` (see routes/billing.js).
+  pendingPlan       Plan?
+  pendingReference  String?  @unique
   startDate         DateTime @default(now())
   nextBillingDate   DateTime
   createdAt         DateTime @default(now())
@@ -309,6 +371,579 @@ model MediaAsset {
 enum MediaAssetSource {
   CLIP_RECORDING
   MANUAL_UPLOAD
+}
+
+// ===========================================================================
+// Estimation & budget management
+//
+// BOQ line items are the foundation: every cost in an estimate comes from a
+// line with quantity x (1 + wastage%) x rate. Land/room/wall/structure data
+// only *suggest* BOQ quantities (via EstimationRule coefficients); the user
+// can always review and override them. Money is Decimal(16,2) and all maths
+// goes through services/estimation (decimal.js), never JS floats.
+//
+// "...ById" columns on history/audit rows are plain ids (no FK): users are
+// deactivated rather than deleted, and history must outlive any relation.
+// ===========================================================================
+
+enum EstimationStatus {
+  NOT_STARTED
+  DRAFT
+  FINALIZED
+}
+
+enum AreaUnit {
+  SQFT
+  SQYD
+  MARLA
+  KANAL
+}
+
+enum BuildScope {
+  GREY_STRUCTURE
+  COMPLETE
+}
+
+model LandDetail {
+  id               String   @id @default(uuid())
+  projectId        String   @unique
+  project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // What the user typed, and the canonical square-feet value it converts to
+  // (conversion factors come from EstimationRule, as they vary by region).
+  plotAreaInput    Decimal? @db.Decimal(14, 4)
+  plotAreaUnit     AreaUnit @default(MARLA)
+  plotAreaSqft     Decimal? @db.Decimal(14, 3)
+  plotLengthFt     Decimal? @db.Decimal(10, 3)
+  plotWidthFt      Decimal? @db.Decimal(10, 3)
+  frontFt          Decimal? @db.Decimal(10, 3)
+  backFt           Decimal? @db.Decimal(10, 3)
+  coveredAreaSqft  Decimal? @db.Decimal(14, 3)
+  openAreaSqft     Decimal? @db.Decimal(14, 3)
+  numberOfFloors   Int?
+  hasBasement      Boolean  @default(false)
+  roofAreaSqft     Decimal? @db.Decimal(14, 3)
+  lawnAreaSqft     Decimal? @db.Decimal(14, 3)
+  parkingAreaSqft  Decimal? @db.Decimal(14, 3)
+  outdoorAreaSqft  Decimal? @db.Decimal(14, 3)
+  notes            String?
+  updatedAt        DateTime @updatedAt
+
+  @@map("land_details")
+}
+
+model BuildingDetail {
+  id               String     @id @default(uuid())
+  projectId        String     @unique
+  project          Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  buildingType     String?    // e.g. RESIDENTIAL_HOUSE, APARTMENT, COMMERCIAL
+  constructionType String?    // e.g. RCC_FRAME, LOAD_BEARING
+  scope            BuildScope @default(COMPLETE)
+  bedrooms         Int        @default(0)
+  bathrooms        Int        @default(0)
+  kitchens         Int        @default(0)
+  diningRooms      Int        @default(0)
+  livingRooms      Int        @default(0)
+  drawingRooms     Int        @default(0)
+  tvLounges        Int        @default(0)
+  storageRooms     Int        @default(0)
+  servantRooms     Int        @default(0)
+  staircases       Int        @default(0)
+  balconies        Int        @default(0)
+  terraces         Int        @default(0)
+  // [{ name, quantity }] - spaces not covered by the counts above.
+  customSpaces     Json       @default("[]")
+  updatedAt        DateTime   @updatedAt
+
+  @@map("building_details")
+}
+
+model Floor {
+  id        String   @id @default(uuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  level     Int      // 0 = ground, -1 = basement, 1 = first floor...
+  areaSqft  Decimal? @db.Decimal(14, 3)
+  rooms     Room[]
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, level])
+  @@map("floors")
+}
+
+model Room {
+  id               String   @id @default(uuid())
+  projectId        String
+  project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  floorId          String?
+  floor            Floor?   @relation(fields: [floorId], references: [id], onDelete: SetNull)
+  name             String
+  type             String?  // BEDROOM, BATHROOM, KITCHEN, ... or free text
+  lengthFt         Decimal? @db.Decimal(10, 3)
+  widthFt          Decimal? @db.Decimal(10, 3)
+  heightFt         Decimal? @db.Decimal(10, 3) // wall height
+  // Optional overrides; when null the calculation module derives them.
+  floorAreaSqft    Decimal? @db.Decimal(14, 3)
+  ceilingAreaSqft  Decimal? @db.Decimal(14, 3)
+  wallThicknessIn  Decimal? @db.Decimal(8, 3)
+  doorCount        Int      @default(0)
+  doorWidthFt      Decimal? @db.Decimal(8, 3)
+  doorHeightFt     Decimal? @db.Decimal(8, 3)
+  windowCount      Int      @default(0)
+  windowWidthFt    Decimal? @db.Decimal(8, 3)
+  windowHeightFt   Decimal? @db.Decimal(8, 3)
+  floorFinish      String?
+  wallFinish       String?
+  ceilingType      String?
+  flooringMaterial String?
+  sortOrder        Int      @default(0)
+  walls            Wall[]
+  boqItems         BoqItem[]
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([projectId])
+  @@map("rooms")
+}
+
+enum WallKind {
+  INTERNAL
+  EXTERNAL
+}
+
+enum MasonryUnit {
+  BRICK
+  BLOCK
+}
+
+// Walls belong to a room, or to the project directly (roomId null) for
+// external/boundary walls that aren't one room's.
+model Wall {
+  id               String      @id @default(uuid())
+  projectId        String
+  project          Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  roomId           String?
+  room             Room?       @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  name             String
+  kind             WallKind    @default(INTERNAL)
+  masonryUnit      MasonryUnit @default(BRICK)
+  lengthFt         Decimal     @db.Decimal(10, 3)
+  heightFt         Decimal     @db.Decimal(10, 3)
+  thicknessIn      Decimal     @db.Decimal(8, 3)
+  openingsAreaSqft Decimal     @default(0) @db.Decimal(12, 3)
+  boqItems         BoqItem[]
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([projectId])
+  @@map("walls")
+}
+
+enum StructuralType {
+  EXCAVATION
+  FOUNDATION
+  FOOTING
+  COLUMN
+  BEAM
+  SLAB
+  ROOF
+  STAIRCASE
+  OTHER
+}
+
+// Explicit structural measurements. Quantities derived from these are
+// labelled approximate - room dimensions alone can't give accurate steel or
+// concrete figures; a structural engineer's BOQ always wins.
+model StructuralComponent {
+  id              String         @id @default(uuid())
+  projectId       String
+  project         Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type            StructuralType
+  name            String
+  count           Int            @default(1)
+  lengthFt        Decimal?       @db.Decimal(10, 3)
+  widthFt         Decimal?       @db.Decimal(10, 3)
+  depthFt         Decimal?       @db.Decimal(10, 3) // thickness / height / depth
+  // Entered from structural drawings when known; overrides the rule estimate.
+  reinforcementKg Decimal?       @db.Decimal(14, 3)
+  notes           String?
+  boqItems        BoqItem[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([projectId])
+  @@map("structural_components")
+}
+
+model MaterialCatalogItem {
+  id           String   @id @default(uuid())
+  name         String   @unique
+  // Free text so users can add custom categories; the standard ones are
+  // listed in services/estimation/categories.js.
+  category     String
+  unit         String
+  currentPrice Decimal  @db.Decimal(14, 2)
+  supplier     String?
+  isActive     Boolean  @default(true)
+  isCustom     Boolean  @default(false)
+  createdById  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  priceHistory     MaterialPriceHistory[]
+  projectOverrides ProjectMaterialPrice[]
+  boqItems         BoqItem[]
+
+  @@index([category])
+  @@map("material_catalog_items")
+}
+
+// Append-only (a DB trigger rejects UPDATE/DELETE).
+model MaterialPriceHistory {
+  id          String              @id @default(uuid())
+  itemId      String
+  item        MaterialCatalogItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  oldPrice    Decimal             @db.Decimal(14, 2)
+  newPrice    Decimal             @db.Decimal(14, 2)
+  reason      String?
+  changedById String?
+  changedAt   DateTime            @default(now())
+
+  @@index([itemId, changedAt])
+  @@map("material_price_history")
+}
+
+// A project-specific price that does NOT change the global catalog price.
+model ProjectMaterialPrice {
+  id            String              @id @default(uuid())
+  projectId     String
+  project       Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  catalogItemId String
+  catalogItem   MaterialCatalogItem @relation(fields: [catalogItemId], references: [id], onDelete: Cascade)
+  price         Decimal             @db.Decimal(14, 2)
+  setById       String?
+  updatedAt     DateTime            @updatedAt
+
+  @@unique([projectId, catalogItemId])
+  @@map("project_material_prices")
+}
+
+// Every coefficient the calculation module uses (bricks per cft, mortar
+// ratio, paint coverage, unit conversions, warning thresholds...). Seeded
+// with clearly-labelled editable defaults; ADMIN can change them.
+model EstimationRule {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  category    String
+  label       String
+  description String?
+  value       Decimal  @db.Decimal(18, 6)
+  unit        String?
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  @@map("estimation_rules")
+}
+
+enum PhaseType {
+  ARCHITECTURE_PLANNING
+  GREY_STRUCTURE
+  FINISHING
+}
+
+enum PhaseStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+model Phase {
+  id              String      @id @default(uuid())
+  projectId       String
+  project         Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type            PhaseType
+  name            String
+  status          PhaseStatus @default(NOT_STARTED)
+  // Optional cap; warnings fire when the phase's actuals approach/exceed it.
+  allocatedBudget Decimal?    @db.Decimal(16, 2)
+  sortOrder       Int         @default(0)
+  tasks           PhaseTask[]
+  boqItems        BoqItem[]
+  laborEstimates  LaborEstimate[]
+  equipmentEstimates EquipmentEstimate[]
+  expenseItems    ExpenseItem[]
+  actualExpenses  ActualExpense[]
+
+  @@unique([projectId, type])
+  @@map("phases")
+}
+
+// Checklist of work in a phase (no prices). Seeded from default templates
+// when a project's phases are created; users add custom ones.
+model PhaseTask {
+  id        String   @id @default(uuid())
+  phaseId   String
+  phase     Phase    @relation(fields: [phaseId], references: [id], onDelete: Cascade)
+  name      String
+  isCustom  Boolean  @default(false)
+  isDone    Boolean  @default(false)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@map("phase_tasks")
+}
+
+enum BoqSource {
+  MANUAL
+  RULE_GENERATED
+  IMPORTED
+}
+
+model BoqItem {
+  id              String   @id @default(uuid())
+  projectId       String
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phaseId         String
+  phase           Phase    @relation(fields: [phaseId], references: [id], onDelete: Restrict)
+  category        String
+  name            String
+  unit            String
+  quantity        Decimal  @db.Decimal(18, 4) // required quantity
+  wastagePct      Decimal  @default(0) @db.Decimal(7, 3)
+  // Stored so reports/queries don't recompute, but always written by the
+  // calculation module: quantity x (1 + wastage%), and totalQuantity x rate.
+  totalQuantity   Decimal  @db.Decimal(18, 4)
+  rate            Decimal  @db.Decimal(14, 2)
+  amount          Decimal  @db.Decimal(16, 2)
+  supplier        String?
+  notes           String?
+  source          BoqSource @default(MANUAL)
+  // A rule-generated line the user edited: regenerating suggestions never
+  // touches it.
+  isOverridden    Boolean  @default(false)
+  // True when the user typed a rate for a catalog-linked line; catalog price
+  // changes then leave the rate alone.
+  rateLocked      Boolean  @default(false)
+  isApproximate   Boolean  @default(false)
+  // Identifies which rule/input produced a generated line (e.g.
+  // "wall:<id>:bricks"), so regeneration updates it instead of duplicating.
+  generationKey   String?
+  catalogItemId   String?
+  catalogItem     MaterialCatalogItem? @relation(fields: [catalogItemId], references: [id], onDelete: SetNull)
+  roomId          String?
+  room            Room?    @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  wallId          String?
+  wall            Wall?    @relation(fields: [wallId], references: [id], onDelete: SetNull)
+  structuralComponentId String?
+  structuralComponent StructuralComponent? @relation(fields: [structuralComponentId], references: [id], onDelete: SetNull)
+  sortOrder       Int      @default(0)
+  materialEntries MaterialEntry[]
+  actualExpenses  ActualExpense[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([projectId, generationKey])
+  @@index([projectId, phaseId])
+  @@map("boq_items")
+}
+
+enum LaborTrade {
+  MASON
+  HELPER
+  CARPENTER
+  ELECTRICIAN
+  PLUMBER
+  PAINTER
+  STEEL_FIXER
+  TILE_INSTALLER
+  OTHER
+}
+
+model LaborEstimate {
+  id          String     @id @default(uuid())
+  projectId   String
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phaseId     String
+  phase       Phase      @relation(fields: [phaseId], references: [id], onDelete: Restrict)
+  trade       LaborTrade
+  description String?
+  workers     Int
+  dailyWage   Decimal    @db.Decimal(14, 2)
+  days        Decimal    @db.Decimal(10, 2)
+  total       Decimal    @db.Decimal(16, 2)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([projectId])
+  @@map("labor_estimates")
+}
+
+enum EquipmentMode {
+  RENTAL
+  PURCHASE
+}
+
+model EquipmentEstimate {
+  id         String        @id @default(uuid())
+  projectId  String
+  project    Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phaseId    String
+  phase      Phase         @relation(fields: [phaseId], references: [id], onDelete: Restrict)
+  name       String
+  mode       EquipmentMode @default(RENTAL)
+  quantity   Decimal       @default(1) @db.Decimal(10, 2)
+  // RENTAL: quantity x durationDays x dailyRate. PURCHASE: quantity x fixedPrice.
+  durationDays Decimal?    @db.Decimal(10, 2)
+  dailyRate  Decimal?      @db.Decimal(14, 2)
+  fixedPrice Decimal?      @db.Decimal(14, 2)
+  total      Decimal       @db.Decimal(16, 2)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  @@index([projectId])
+  @@map("equipment_estimates")
+}
+
+enum ExpenseCategory {
+  TRANSPORTATION
+  LOADING_UNLOADING
+  DELIVERY
+  SITE_PREPARATION
+  UTILITIES
+  WASTE_DISPOSAL
+  MISCELLANEOUS
+  DRAWINGS
+  SOIL_TESTING
+  SURVEY
+  CONSULTATION
+  DESIGN
+  OTHER
+}
+
+// Estimated other costs (not actual spend - see ActualExpense).
+model ExpenseItem {
+  id          String          @id @default(uuid())
+  projectId   String
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phaseId     String
+  phase       Phase           @relation(fields: [phaseId], references: [id], onDelete: Restrict)
+  category    ExpenseCategory
+  description String
+  amount      Decimal         @db.Decimal(16, 2)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([projectId])
+  @@map("expense_items")
+}
+
+enum EstimateVersionStatus {
+  DRAFT
+  FINALIZED
+  SUPERSEDED
+}
+
+// A frozen copy of the whole estimate. DRAFT versions are recomputed in
+// place; once FINALIZED the snapshot/totals can never change (DB trigger),
+// only the status may move FINALIZED -> SUPERSEDED. Changes after that are a
+// new version with a reason. At most one DRAFT and one FINALIZED per project
+// (partial unique indexes in the migration).
+model EstimateVersion {
+  id                String                @id @default(uuid())
+  projectId         String
+  project           Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versionNumber     Int
+  status            EstimateVersionStatus @default(DRAFT)
+  // { items, labor, equipment, expenses, rules, prices } at generation time.
+  snapshot          Json
+  // { byPhase, byCategory, byLaborTrade, byExpenseCategory, ... }
+  totals            Json
+  materialTotal     Decimal               @db.Decimal(16, 2)
+  laborTotal        Decimal               @db.Decimal(16, 2)
+  machineryTotal    Decimal               @db.Decimal(16, 2)
+  transportTotal    Decimal               @db.Decimal(16, 2)
+  otherTotal        Decimal               @db.Decimal(16, 2)
+  subtotal          Decimal               @db.Decimal(16, 2)
+  contingencyPct    Decimal               @db.Decimal(7, 3)
+  contingencyAmount Decimal               @db.Decimal(16, 2)
+  taxPct            Decimal               @db.Decimal(7, 3)
+  taxAmount         Decimal               @db.Decimal(16, 2)
+  estimatedTotal    Decimal               @db.Decimal(16, 2)
+  reason            String?
+  createdById       String?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  finalizedById     String?
+  finalizedAt       DateTime?
+
+  @@unique([projectId, versionNumber])
+  @@map("estimate_versions")
+}
+
+// History of the client-assigned budget (Project.clientBudget is the current value).
+model ClientBudgetEntry {
+  id             String   @id @default(uuid())
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  amount         Decimal? @db.Decimal(16, 2)
+  previousAmount Decimal? @db.Decimal(16, 2)
+  notes          String?
+  setById        String?
+  createdAt      DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@map("client_budget_entries")
+}
+
+// Real spend that is NOT a logged material delivery (those live in
+// MaterialEntry, RECEIVED x unitCost, and are counted from there - one
+// purchase is recorded in exactly one of the two places, never copied).
+// Rows are never edited in place: an edit voids the old row and inserts a
+// replacement (replacesId), a delete only voids. A trigger enforces this.
+model ActualExpense {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phaseId     String?
+  phase       Phase?   @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+  boqItemId   String?
+  boqItem     BoqItem? @relation(fields: [boqItemId], references: [id], onDelete: SetNull)
+  // MATERIAL | LABOR | MACHINERY | TRANSPORT | OTHER (+ any BOQ category)
+  category    String
+  description String
+  amount      Decimal  @db.Decimal(16, 2)
+  quantity    Decimal? @db.Decimal(18, 4)
+  unit        String?
+  date        DateTime @db.Date
+  vendor      String?
+  notes       String?
+  createdById String?
+  createdAt   DateTime @default(now())
+  replacesId  String?  @unique
+  voidedAt    DateTime?
+  voidedById  String?
+  voidReason  String?
+
+  @@index([projectId, date])
+  @@map("actual_expenses")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  projectId  String?
+  project    Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  entityType String   // e.g. BoqItem, ClientBudget, MaterialPrice, EstimationRule
+  entityId   String?
+  action     String   // CREATE | UPDATE | DELETE | FINALIZE | VOID ...
+  field      String?
+  oldValue   Json?
+  newValue   Json?
+  userId     String?
+  createdAt  DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
 }
 
 // Placeholder model for DB connection verification

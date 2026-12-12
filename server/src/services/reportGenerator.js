@@ -29,6 +29,21 @@ function renderPdf(summary, reportType) {
       align: 'center',
     });
 
+    // --- Budget (project totals, not limited to the report window) ---
+    heading('Budget');
+    const b = summary.budget;
+    const pkr = (v) => (v === null || v === undefined ? 'not set' : `PKR ${Number(v).toLocaleString('en-PK', { maximumFractionDigits: 0 })}`);
+    if (!b || !b.hasEstimate) {
+      line('Estimated budget: no estimate yet');
+    } else {
+      line(`Estimated budget${b.estimateIsDraft ? ' (draft, not finalized)' : ''}: ${pkr(b.estimatedTotal)}`);
+    }
+    line(`Client budget: ${pkr(b?.clientBudget)}`);
+    line(`Actual spend to date: ${pkr(b?.actualTotal)}`);
+    if (b?.remaining !== null && b?.remaining !== undefined) line(`Remaining client budget: ${pkr(b.remaining)}`);
+    if (b?.utilizationPct !== null && b?.utilizationPct !== undefined) line(`Client budget used: ${b.utilizationPct}%`);
+    if (b?.potentialOverBudget && Number(b.potentialOverBudget) > 0) line(`Estimate exceeds client budget by: ${pkr(b.potentialOverBudget)}`);
+
     // --- Site updates ---
     heading('Site Updates');
     line(`Total updates logged: ${summary.siteUpdates.total}`);
@@ -102,12 +117,17 @@ async function generateReport(projectId, reportType, { startDate, endDate } = {}
 
   const pdfBuffer = await renderPdf(summary, reportType);
 
-  const safeName = summary.project.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const { url } = await uploadBuffer(
-    pdfBuffer,
-    `${safeName}-${reportType.toLowerCase()}-report.pdf`,
-    'application/pdf'
-  );
+  const safeName = summary.project.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+  let url;
+  try {
+    ({ url } = await uploadBuffer(pdfBuffer, `${safeName}-${reportType.toLowerCase()}-report.pdf`, 'application/pdf'));
+  } catch (uploadErr) {
+    // Storage being down is not the caller's fault and not an unknown crash:
+    // say what failed. No Report row is written, so nothing points at a
+    // PDF that doesn't exist.
+    console.error('Report PDF upload failed:', uploadErr.message || uploadErr.code || uploadErr.name);
+    throw Object.assign(new Error('File storage is unavailable, so the report could not be saved. Try again later.'), { statusCode: 503 });
+  }
 
   const report = await prisma.report.create({
     data: { projectId, reportType, pdfUrl: url },

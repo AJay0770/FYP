@@ -183,6 +183,140 @@ source** on a camera and enter `0` (or click **Use laptop webcam**).
   itself: live video works, but without detection. Turn it off while
   `safety_stream.py` runs, or the two will fight over the device.
 
+### Accounts, email verification and invitations
+
+- **Self sign-up** (`/register`, email + password or Google) always creates a
+  **CLIENT** account. Any `role` sent to the API is ignored.
+- Password sign-ups must **verify their email** before logging in. The link
+  (`${CLIENT_URL}/verify-email?token=...`) is valid for 24 hours and works once.
+  If SMTP is not configured, the server writes the link to its console instead
+  of sending it, and only outside production (`NODE_ENV !== 'production'`).
+- **Engineers are invited by an admin** from **Administration → Team**. The
+  invitation link (`/accept-invite?token=...`) is valid for 72 hours and works
+  once, and the engineer sets their own password. The admin never sees it.
+- Admins can **deactivate** a user from the Team page. Deactivated users can't
+  log in or refresh a session.
+- Auth endpoints have an in-memory rate limit. It resets on restart and isn't
+  shared between processes. Move it to a shared store if the API is ever
+  scaled out.
+
+New environment variables:
+
+| File | Variable | Purpose |
+|---|---|---|
+| `server/.env` | `CLIENT_URL` | Public URL of the web app, used in emailed links. Required in production. |
+| `server/.env` | `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_FROM` | Outgoing mail for verification, invite and report emails. |
+| `server/.env` | `GOOGLE_CLIENT_ID` | OAuth Web client ID. If blank, `POST /api/auth/google` returns 503. |
+| `client/.env.local` | `VITE_GOOGLE_CLIENT_ID` | The same client ID. If blank, the Google button is hidden. |
+
+**Setting up "Continue with Google":**
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or
+   select a project, then open **APIs & Services → OAuth consent screen**.
+   Choose **External**, fill in the app name and support email, and add the
+   `email`, `profile` and `openid` scopes.
+2. Go to **APIs & Services → Credentials → Create credentials → OAuth client
+   ID** and choose **Web application**.
+3. Under **Authorized JavaScript origins**, add `http://localhost:5173` and
+   `http://localhost`, plus your production origin (for example
+   `https://app.example.com`). No redirect URI is needed: the app uses Google
+   Identity Services' ID-token flow.
+4. Copy the client ID into `GOOGLE_CLIENT_ID` (server) and
+   `VITE_GOOGLE_CLIENT_ID` (client), then restart both.
+5. While the consent screen is in **Testing**, only the test users you add
+   there can sign in.
+
+The server verifies every Google ID token with `google-auth-library` (the
+audience must match `GOOGLE_CLIENT_ID`, and `email_verified` must be true).
+If the Google email matches an existing account, Google is linked to that
+account and its role is kept. For example, an engineer an admin invited stays
+an ENGINEER.
+
+**Routing:** `/` is the public landing page, then `/login`, `/register`,
+`/verify-email` and `/accept-invite`. The signed-in app lives under `/app`.
+In production, the static host must serve `index.html` for every path
+(SPA fallback). Vite's dev server already does this.
+
+### Estimation & budgets (BOQ-based)
+
+Projects are created without a budget. The estimate is built from a
+**Bill of Quantities**: every cost is a line item calculated as
+quantity × (1 + wastage%) × rate. The **client-assigned budget** is entered
+separately afterwards. The two budgets are compared but never synced.
+
+**Workflow** (project page → *Estimate & budget* → wizard, or **New project**):
+
+1. **Basics**: name, address, dates, client, engineers, cameras (no budget).
+2. **Land & building**: plot area in marla, kanal, sq ft or sq yd (stored as sq ft),
+   dimensions, covered/open areas, floors, space counts, custom spaces.
+3. **Structure**: excavation, footings, columns, beams, slabs, roof and
+   staircase, with explicit dimensions and optional reinforcement kg.
+4. **Rooms & walls**: room dimensions, doors and windows, and finishes. The
+   server computes floor area, volume, net wall area, ceiling, paint and
+   flooring. Walls compute area minus openings, then volume.
+5. **BOQ**: **Generate suggested BOQ** turns the inputs into proposed lines
+   (bricks/blocks + mortar from walls, plaster/paint/tiles from rooms, and
+   concrete/steel/excavation from structure, all labelled *approximate*). You
+   review each line and accept, edit or discard it. Lines you've edited
+   (*isOverridden*) are never overwritten when you regenerate. You can also add
+   catalog materials or custom lines, and set project-only prices.
+   **Quick estimate** in step 1 skips straight here.
+6. **Labor, machinery & other expenses**, plus a task checklist per phase
+   (Architecture & Planning, Grey Structure, Finishing).
+7. **Estimate**: generate a DRAFT version, review the breakdowns, and set
+   contingency and tax (each applied once). An ADMIN **finalizes** it.
+   Finalized versions are frozen by a database trigger. Later changes become
+   a new revision with a reason, and you can compare any two versions.
+8. **Client budget**: set by the CLIENT (or an ADMIN), with full history.
+9. **Summary**: both budgets, the difference, utilization, remaining budget,
+   potential over-budget and phase shares (with optional caps).
+
+**Prices**: the **Material catalog** (ADMIN/ENGINEER) holds company-wide unit
+prices, with history. A price change re-prices draft lines immediately and
+never touches finalized versions or recorded actuals. If the price changes
+after an estimate is finalized, a banner shows the impact and offers
+**Create revision with current prices**. Seeded catalog prices are **sample
+data**: update them to current market rates.
+
+**Estimation rules** (ADMIN → *Estimation rules*): every coefficient lives in
+the `EstimationRule` table and nothing is hard-coded in the calculation code.
+That covers marla size (default 272.25 sq ft; some regions use 225), bricks
+per cft, mortar/plaster/concrete mix ratios, paint coverage, default
+wastage, steel density per element, default contingency/tax, and warning
+thresholds (80% / 100%). The seeded values are editable defaults. Edits
+apply to new suggestions and estimates; a finalized version keeps the
+values it was built with.
+
+**Actuals & dashboard** (project → *Budget dashboard*): actual spend =
+material deliveries (Materials panel, received × unit cost) + recorded
+*actual expenses*. Each purchase is recorded in one place, so nothing is
+double counted. Expenses are never edited in place: an edit voids the old
+row and records a replacement. Warnings (actual vs estimate, vs client
+budget, phase over its cap, price change > X%) appear as banners and live
+toasts.
+
+**Permissions**: ADMIN can do everything. An assigned ENGINEER edits inputs,
+BOQ, prices, labor/equipment and actuals, but can't set the client budget or
+finalize. The project's CLIENT sets the client budget and views everything
+read-only. These are defined in `server/src/utils/estimationPermissions.js`.
+
+**Commands** (from `server/`):
+
+| Command | What it does |
+|---|---|
+| `npm run seed:estimation` | Loads default rules + sample catalog into an existing DB (insert-only; keeps edits) |
+| `npm run test:unit` | Unit tests for the calculation module (`node:test`, no extra dependency) |
+| `npm run verify:estimation` | Checks the DB immutability triggers and one-draft/one-finalized indexes |
+| `npm run seed` / `seed:full` | Reseed, including a **sample 10 marla house** with a finalized estimate, a cement-price revision, a client budget and actuals (log in as `sampleclient@test.com` / `password123`) |
+
+Existing projects keep working after `prisma migrate deploy`: the old
+`budgetEstimate` value becomes the client-assigned budget (with a history
+row), and the estimate shows "No estimate yet". Their phases are created the
+first time the estimate is opened.
+
+**Not implemented:** CSV import of BOQ or structural quantities (optional in
+the spec). The `IMPORTED` line source exists for it.
+
 ### Test Health Checks
 
 ```bash

@@ -4,12 +4,14 @@ const prisma = require('../utils/prisma');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { isEngineerAssigned, userHasProjectAccess } = require('../utils/projectAccess');
 const { generatePresignedUrl, getPublicUrl, deleteObject, keyFromPublicUrl } = require('../utils/s3');
+const { checkPresign, isStoredObjectUrl, mediaKindOf } = require('../utils/uploads');
 
 // Mirrors the site-update presign's allowed types (images/video only) - this
 // is a media library, not a general document store like chat attachments.
 const ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'mov'];
 const MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024; // 200MB - clips run a few MB/30s, leave headroom
 const MEDIA_TYPES = ['IMAGE', 'VIDEO'];
+const CAPTION_MAX = 300;
 
 // GET /api/projects/:id/media (role-scoped, newest first)
 router.get('/', authenticateToken, async (req, res) => {
@@ -41,11 +43,8 @@ router.get('/', authenticateToken, async (req, res) => {
 router.post('/presign', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (req, res) => {
   try {
     const { id: projectId } = req.params;
-    const { fileName, contentType, fileSize } = req.body;
-
-    if (!fileName || !contentType) {
-      return res.status(400).json({ error: 'fileName and contentType are required' });
-    }
+    const checked = checkPresign(req.body, { allowed: ALLOWED_EXTENSIONS, maxBytes: MAX_FILE_SIZE_BYTES, maxLabel: '200MB' });
+    if (checked.error) return res.status(400).json({ error: checked.error });
 
     if (req.user.role === 'ENGINEER') {
       const assigned = await isEngineerAssigned(projectId, req.user.userId);
@@ -54,16 +53,7 @@ router.post('/presign', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), a
       }
     }
 
-    const ext = fileName.split('.').pop()?.toLowerCase();
-    if (!ext || !ALLOWED_EXTENSIONS.includes(ext)) {
-      return res.status(400).json({ error: `Unsupported file type: .${ext || 'unknown'}` });
-    }
-
-    if (fileSize !== undefined && fileSize > MAX_FILE_SIZE_BYTES) {
-      return res.status(400).json({ error: 'File exceeds maximum size of 200MB' });
-    }
-
-    const { presignedUrl, key } = await generatePresignedUrl(fileName, contentType);
+    const { presignedUrl, key } = await generatePresignedUrl(checked.fileName, checked.contentType);
     res.json({ presignedUrl, publicUrl: getPublicUrl(key) });
   } catch (err) {
     console.error('Media presign error:', err);
@@ -83,6 +73,19 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (r
     }
     if (!MEDIA_TYPES.includes(type)) {
       return res.status(400).json({ error: `type must be one of: ${MEDIA_TYPES.join(', ')}` });
+    }
+    // Only objects uploaded through the presign above - never an arbitrary link.
+    if (!isStoredObjectUrl(url)) {
+      return res.status(400).json({ error: 'url must be a file uploaded to this project' });
+    }
+    if (mediaKindOf(url) !== type) {
+      return res.status(400).json({ error: `The file is not ${type === 'IMAGE' ? 'an image' : 'a video'}` });
+    }
+    if (caption !== undefined && caption !== null && (typeof caption !== 'string' || caption.trim().length > CAPTION_MAX)) {
+      return res.status(400).json({ error: `caption must be text of up to ${CAPTION_MAX} characters` });
+    }
+    if (cameraId !== undefined && cameraId !== null && typeof cameraId !== 'string') {
+      return res.status(400).json({ error: 'cameraId must be a camera id' });
     }
 
     if (req.user.role === 'ENGINEER') {
@@ -106,7 +109,7 @@ router.post('/', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (r
         type,
         source: 'MANUAL_UPLOAD',
         url,
-        caption: caption || null,
+        caption: caption?.trim() || null,
         uploadedById: req.user.userId,
       },
       include: {

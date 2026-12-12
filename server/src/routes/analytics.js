@@ -21,6 +21,8 @@ router.get('/', authenticateToken, async (req, res) => {
 
     res.json(summary);
   } catch (err) {
+    // Bad startDate/endDate (raised on purpose, with a user-facing message).
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     console.error('Get analytics error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }

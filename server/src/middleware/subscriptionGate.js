@@ -7,6 +7,23 @@ const PLAN_LIMITS = {
   ENTERPRISE: Infinity,
 };
 
+// Monthly price per plan, in PKR. The checkout amount and the amount a
+// payment callback must confirm both come from here.
+const PLAN_PRICES = {
+  BASIC: 5000,
+  PRO: 15000,
+  ENTERPRISE: 40000,
+};
+
+/**
+ * A subscription only counts while it is ACTIVE *and* paid up: once
+ * nextBillingDate passes without a renewal payment it stops granting the plan,
+ * even if no job has flipped its status yet.
+ */
+function isSubscriptionActive(subscription, now = new Date()) {
+  return Boolean(subscription && subscription.status === 'ACTIVE' && subscription.nextBillingDate > now);
+}
+
 // Companies with no subscription at all still get a small allowance so the
 // product is usable before billing is set up. Tighten if that's not desired.
 const FREE_TIER_LIMIT = 2;
@@ -47,7 +64,7 @@ async function canCreateProject(user) {
   let fallbackLimit;
   if (role === 'ENGINEER') {
     subscription = await prisma.subscription.findFirst({
-      where: { status: 'ACTIVE', companyAdmin: { role: 'ADMIN' } },
+      where: { status: 'ACTIVE', nextBillingDate: { gt: new Date() }, companyAdmin: { role: 'ADMIN' } },
       orderBy: { startDate: 'desc' },
     });
     fallbackLimit = ENGINEER_DEFAULT_LIMIT;
@@ -56,13 +73,14 @@ async function canCreateProject(user) {
     fallbackLimit = FREE_TIER_LIMIT;
   }
 
-  const active = subscription && subscription.status === 'ACTIVE';
+  const active = isSubscriptionActive(subscription);
   const limit = active ? PLAN_LIMITS[subscription.plan] ?? fallbackLimit : fallbackLimit;
   const allowed = current < limit;
 
   let reason = null;
   if (!allowed) {
     if (active) reason = `Plan ${subscription.plan} allows ${limit} projects`;
+    else if (subscription && subscription.status === 'ACTIVE') reason = 'Subscription has lapsed - renew it in Billing';
     else reason = subscription ? 'Subscription is not active' : 'No active subscription';
   }
 
@@ -70,7 +88,7 @@ async function canCreateProject(user) {
     allowed,
     limit,
     current,
-    plan: active ? subscription.plan : subscription ? `${subscription.plan} (${subscription.status})` : 'NONE',
+    plan: active ? subscription.plan : subscription ? `${subscription.plan} (${subscription.status === 'ACTIVE' ? 'LAPSED' : subscription.status})` : 'NONE',
     reason,
     message: allowed ? null : upgradeMessage(role, limit),
   };
@@ -102,4 +120,4 @@ async function enforceProjectLimit(req, res, next) {
   }
 }
 
-module.exports = { canCreateProject, countOpenProjects, enforceProjectLimit, PLAN_LIMITS, FREE_TIER_LIMIT, ENGINEER_DEFAULT_LIMIT };
+module.exports = { canCreateProject, countOpenProjects, enforceProjectLimit, isSubscriptionActive, PLAN_LIMITS, PLAN_PRICES, FREE_TIER_LIMIT, ENGINEER_DEFAULT_LIMIT };
