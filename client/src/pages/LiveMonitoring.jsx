@@ -7,6 +7,7 @@ import { Badge, Button, Card, Select, Skeleton, Table, ToastRegion, useToasts, s
 import useCameraDevice, { deviceLabel, deviceNoun, holderLabel } from '../components/useCameraDevice'
 import { axisProps, tooltipProps } from '../components/charts/chartKit'
 import { chartTheme } from '../styles/designSystem'
+import { whoLabel } from '../utils/alerts'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api'
 
@@ -169,7 +170,7 @@ export default function LiveMonitoring({ projectId }) {
       setAlerts((prev) => [alert, ...prev].slice(0, 10))
       push({
         variant: 'danger',
-        title: `${alert.violationType.replace('_', ' ')} detected — ${alert.worker ? alert.worker.name : 'unidentified person'}`,
+        title: `${alert.violationType.replace('_', ' ')} detected: ${whoLabel(alert)}`,
         message: `${alert.camera?.name ?? 'Camera'} · confidence ${Number(alert.confidenceScore).toFixed(2)}`,
       })
     }
@@ -229,7 +230,7 @@ export default function LiveMonitoring({ projectId }) {
     {
       key: 'worker',
       header: 'Worker',
-      render: (row) => row.worker?.name || <span className="ds-muted">Unidentified</span>,
+      render: (row) => (row.worker ? whoLabel(row) : <span className="ds-muted">{whoLabel(row)}</span>),
     },
     { key: 'confidenceScore', header: 'Confidence', render: (row) => Number(row.confidenceScore).toFixed(2) },
     { key: 'createdAt', header: 'When', render: (row) => new Date(row.createdAt).toLocaleTimeString() },

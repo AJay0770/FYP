@@ -4,6 +4,7 @@ import { joinProjectRoom } from '../../api/socket'
 import { AuthContext } from '../../context/AuthContext'
 import { Icon } from '../ui'
 import usePopover from './usePopover'
+import { whoLabel } from '../../utils/alerts'
 
 const RECENT_LIMIT = 8
 
@@ -111,7 +112,7 @@ export default function NotificationsMenu({ projectId, projectName, onOpenAlerts
                         <span className="topbar-menu__alert-icon" aria-hidden="true"><Icon name="shield-alert" size={16} /></span>
                         <span className="topbar-menu__item-main">
                           <span className="topbar-menu__item-title">
-                            {violationLabel(a.violationType)} · {a.worker?.name || 'Unidentified person'}
+                            {violationLabel(a.violationType)} · {whoLabel(a)}
                           </span>
                           <span className="topbar-menu__item-sub">
                             {[a.camera?.name, new Date(a.createdAt).toLocaleString()].filter(Boolean).join(' · ')}

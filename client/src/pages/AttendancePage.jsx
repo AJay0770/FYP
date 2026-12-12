@@ -5,6 +5,8 @@ import { AuthContext } from '../context/AuthContext'
 import { Badge, Button, Card, ErrorState, Icon, Input, SegmentedControl, StatCard, Table, ToastRegion, useConfirm, useToasts } from '../components/ui'
 import { formatDate, formatInt } from '../utils/format'
 import AttendanceScan from '../components/AttendanceScan'
+import WorkerHistoryModal from '../components/WorkerHistoryModal'
+import UnknownVisitorsPanel from '../components/UnknownVisitorsPanel'
 
 const RANGES = ['daily', 'weekly', 'monthly']
 
@@ -34,6 +36,7 @@ export default function AttendancePage({ projectId, onOpenMonitoring }) {
   const [workers, setWorkers] = useState([])
   const [workersError, setWorkersError] = useState('')
   const [deletingWorkerId, setDeletingWorkerId] = useState(null)
+  const [historyWorkerId, setHistoryWorkerId] = useState(null)
   const { toasts, push, dismiss } = useToasts()
   const { confirm, dialog: confirmDialog } = useConfirm()
 
@@ -127,7 +130,7 @@ export default function AttendancePage({ projectId, onOpenMonitoring }) {
   }
 
   const columns = [
-    { key: 'name', header: 'Worker' },
+    { key: 'name', header: 'Worker', render: (r) => <button type="button" className="link-button" onClick={() => setHistoryWorkerId(r.workerId || r.id)}>{r.name}</button> },
     { key: 'employeeId', header: 'Employee ID', render: (r) => r.employeeId || '—' },
     {
       key: 'daysPresent',
@@ -149,7 +152,7 @@ export default function AttendancePage({ projectId, onOpenMonitoring }) {
   ]
 
   const workerColumns = [
-    { key: 'name', header: 'Worker' },
+    { key: 'name', header: 'Worker', render: (r) => <button type="button" className="link-button" onClick={() => setHistoryWorkerId(r.workerId || r.id)}>{r.name}</button> },
     { key: 'employeeId', header: 'Employee ID', render: (r) => r.employeeId || '—' },
     { key: 'enrolledAt', header: 'Enrolled', render: (r) => new Date(r.enrolledAt).toLocaleDateString() },
     {
@@ -209,7 +212,13 @@ export default function AttendancePage({ projectId, onOpenMonitoring }) {
           {!loading && error && <div className="attendance__pad"><ErrorState message={error} onRetry={() => loadAttendance(range)} compact /></div>}
 
           {/* ▼ EDIT: attendance table - columns are in "const columns" above */}
-          {!error && (
+          {/* Clients see totals only: who was on site is company-internal. */}
+          {!error && summary?.namesHidden && (
+            <p className="attendance__pad ds-muted">
+              {summary.uniqueWorkers} worker(s) checked in during this period. Individual workers are visible to the company team only.
+            </p>
+          )}
+          {!error && !summary?.namesHidden && (
             <Table
               columns={columns}
               rows={summary?.workers || []}
@@ -271,6 +280,9 @@ export default function AttendancePage({ projectId, onOpenMonitoring }) {
           </div>
         </Card>
       )}
+
+      {canEnroll && <UnknownVisitorsPanel projectId={projectId} />}
+      {canEnroll && <WorkerHistoryModal projectId={projectId} workerId={historyWorkerId} onClose={() => setHistoryWorkerId(null)} />}
     </div>
   )
 }
