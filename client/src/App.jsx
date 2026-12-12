@@ -5,6 +5,13 @@ import { Badge, Icon, Spinner } from './components/ui'
 import RegisterPage from './pages/RegisterPage'
 import LoginPage from './pages/LoginPage'
 import LandingPage from './pages/LandingPage'
+import FeaturesPage from './pages/site/FeaturesPage'
+import FeatureDetailPage from './pages/site/FeatureDetailPage'
+import HowItWorksPage from './pages/site/HowItWorksPage'
+import PricingPage from './pages/site/PricingPage'
+import AboutPage from './pages/site/AboutPage'
+import ContactPage from './pages/site/ContactPage'
+import NotFoundPage from './pages/site/NotFoundPage'
 import VerifyEmailPage from './pages/VerifyEmailPage'
 import AcceptInvitePage from './pages/AcceptInvitePage'
 import ProjectListPage from './pages/ProjectListPage'
@@ -51,6 +58,24 @@ function viewFromPath(path) {
 }
 
 const PUBLIC_PATHS = ['/', '/login', '/register', '/verify-email', '/accept-invite']
+
+// ▼ EDIT: public marketing pages (pages/site). Shown signed in or out.
+const SITE_PAGES = {
+  '/': LandingPage,
+  '/features': FeaturesPage,
+  '/how-it-works': HowItWorksPage,
+  '/pricing': PricingPage,
+  '/about': AboutPage,
+  '/contact': ContactPage,
+}
+
+function sitePage(path) {
+  const Page = SITE_PAGES[path]
+  if (Page) return <Page />
+  const feature = path.match(/^\/features\/([a-z0-9-]+)$/)
+  if (feature) return <FeatureDetailPage key={feature[1]} slug={feature[1]} />
+  return null
+}
 
 /** The split-screen used by login, sign-up, verification and invitation pages. */
 function AuthLayout({ apiStatus, children }) {
@@ -127,7 +152,8 @@ function AppContent() {
   }
 
   // ---- Public pages ----
-  if (path === '/') return <LandingPage />
+  const site = sitePage(path)
+  if (site) return site
   if (path === '/login' || path === '/register') {
     if (user) return <Redirect to="/app" />
     return (
@@ -140,6 +166,9 @@ function AppContent() {
   if (path === '/accept-invite') return <AuthLayout apiStatus={apiStatus}><AcceptInvitePage token={query.get('token')} /></AuthLayout>
 
   // ---- Everything else is behind auth ----
+  // Anything outside the app that isn't a known public page is a 404, not a
+  // bounce to the login screen.
+  if (!path.startsWith('/app') && !PUBLIC_PATHS.includes(path)) return <NotFoundPage />
   if (!user) return <Redirect to={PUBLIC_PATHS.includes(path) ? path : '/login'} />
   if (!route) return <Redirect to="/app" />
 

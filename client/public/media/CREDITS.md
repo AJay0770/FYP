@@ -19,3 +19,11 @@ required (credited here anyway). Files were resized and re-encoded for the web.
 
 To swap in your own footage, replace a file with one of the same name, or edit
 the lists in `client/src/utils/projectMedia.js`.
+
+## Product screenshots (`screens/`)
+
+The images in `screens/` are our own screenshots of BuildSite 360, taken with the
+seeded demo data (`server/scripts/seed-comprehensive.js`) and a simulated RTSP
+camera. They are used on the public website (feature pages, home hero). To
+refresh them after a UI change, re-capture at 1440x900 (phone: 390x844) and keep
+the same file names, one per feature slug in `src/pages/site/siteContent.js`.
