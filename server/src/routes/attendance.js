@@ -4,6 +4,7 @@ const prisma = require('../utils/prisma');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { userHasProjectAccess } = require('../utils/projectAccess');
 const { classifySource, isWellFormed } = require('../utils/cameraSource');
+const { seesWorkers } = require('../utils/workerPrivacy');
 
 // Same default as routes/safetyDetection.js and utils/localDevices.js.
 const AI_SERVICE_URL = (
@@ -69,10 +70,46 @@ router.get('/', authenticateToken, async (req, res) => {
       to: now.toISOString(),
       uniqueWorkers: perWorker.length,
       totalCheckins,
-      workers: perWorker,
+      // Clients see how many people were on site, not who (utils/workerPrivacy.js).
+      workers: seesWorkers(req.user) ? perWorker : [],
+      namesHidden: !seesWorkers(req.user),
     });
   } catch (err) {
     console.error('Get attendance error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/projects/:id/attendance/unknown-visitors?limit=&offset= (ADMIN / ENGINEER)
+//
+// Faces seen at a site camera that matched no enrolled worker: snapshot,
+// camera and time. Staff only - it is a log of people's faces.
+router.get('/unknown-visitors', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), async (req, res) => {
+  try {
+    const { id: projectId } = req.params;
+    if (!(await userHasProjectAccess(projectId, req.user))) {
+      return res.status(404).json({ error: 'Project not found' });
+    }
+    const limit = Math.max(1, Math.min(Math.trunc(Number(req.query.limit)) || 50, 200));
+    const offset = Math.max(Math.trunc(Number(req.query.offset)) || 0, 0);
+    const [visitors, total] = await Promise.all([
+      prisma.unknownVisitor.findMany({
+        where: { projectId },
+        orderBy: { seenAt: 'desc' },
+        skip: offset,
+        take: limit,
+        include: { camera: { select: { id: true, name: true, zone: true } } },
+      }),
+      prisma.unknownVisitor.count({ where: { projectId } }),
+    ]);
+    res.json({
+      visitors: visitors.map((v) => ({ ...v, closestSimilarity: v.closestSimilarity === null ? null : Number(v.closestSimilarity) })),
+      total,
+      limit,
+      offset,
+    });
+  } catch (err) {
+    console.error('Get unknown visitors error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

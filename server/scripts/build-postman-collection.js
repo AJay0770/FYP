@@ -1264,6 +1264,84 @@ const passwordItems = [
 ];
 folders.push({ name: '20 Password recovery & login hardening', item: passwordItems });
 
+// ---------------------------------------------------------------------------
+// Safety review, per-person unidentified alerts, worker privacy, unknown visitors
+// ---------------------------------------------------------------------------
+// A real (tiny) JPEG so the snapshot upload path is exercised.
+const TINY_JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+const INTERNAL = { 'X-Internal-Token': V('internalToken') };
+const everyAlert = (cond, label) => `pm.test("${label}", function () { pm.response.json().alerts.forEach(function (a) { pm.expect(${cond}).to.equal(true); }); });`;
+const reviewItems = [
+  // Two different unidentified people on the same camera within the cooldown
+  // must BOTH be recorded (before: the second was dropped with 202).
+  test('Unidentified person A alert', 'POST', '/internal/safety-alert', { headers: INTERNAL,
+    body: { cameraId: V('cameraWorkArea'), violationType: 'NO_HELMET', confidence: 0.81, subjectKey: 'e2eA{{$timestamp}}', frameImageBase64: TINY_JPEG }, expect: 201,
+    extra: ['pm.collectionVariables.set("alertA", pm.response.json().id);', 'pm.test("snapshot stored", function () { pm.expect(pm.response.json().frameImageUrl).to.be.a("string").and.not.equal(""); });'] }),
+  test('Unidentified person B alert (same camera, same minute)', 'POST', '/internal/safety-alert', { headers: INTERNAL,
+    body: { cameraId: V('cameraWorkArea'), violationType: 'NO_HELMET', confidence: 0.77, subjectKey: 'e2eB{{$timestamp}}', frameImageBase64: TINY_JPEG }, expect: 201 }),
+  test('Unknown subject key is rejected as a key but alert still saved', 'POST', '/internal/safety-alert', { headers: INTERNAL,
+    body: { cameraId: V('cameraEntrance'), violationType: 'NO_VEST', confidence: 0.7, subjectKey: 'bad key with spaces!' }, expect: [201, 202] }),
+  test('Identified worker alert', 'POST', '/internal/safety-alert', { headers: INTERNAL,
+    body: { cameraId: V('cameraWorkArea'), workerId: V('worker1'), violationType: 'NO_HELMET', confidence: 0.9 }, expect: [201, 202] }),
+  // Filters
+  test('Alerts filter identified=false', 'GET', `/projects/${V('project1')}/safety-alerts?identified=false`, { auth: 'adminToken', expect: 200, extra: [everyAlert('a.workerId === null', 'only unidentified')] }),
+  test('Alerts filter by worker', 'GET', `/projects/${V('project1')}/safety-alerts?workerId=${V('worker1')}`, { auth: 'adminToken', expect: 200, extra: [everyAlert('a.workerId === pm.collectionVariables.get("worker1") || a.workerId === pm.environment.get("worker1")', 'only worker1')] }),
+  test('Alerts filter by type', 'GET', `/projects/${V('project1')}/safety-alerts?violationType=NO_VEST`, { auth: 'adminToken', expect: 200, extra: [everyAlert('a.violationType === "NO_VEST"', 'only NO_VEST')] }),
+  test('Alerts filter bad type', 'GET', `/projects/${V('project1')}/safety-alerts?violationType=NO_GLOVES`, { auth: 'adminToken', expect: 400 }),
+  test('Alerts filter bad date', 'GET', `/projects/${V('project1')}/safety-alerts?from=not-a-date`, { auth: 'adminToken', expect: 400 }),
+  test('Alerts as CLIENT hide worker identity', 'GET', `/projects/${V('project1')}/safety-alerts?limit=200`, { auth: 'client1Token', expect: 200,
+    extra: [everyAlert('a.worker === null && a.workerId === null && typeof a.identified === "boolean"', 'no worker identity for clients')] }),
+  // Review / assign
+  test('Assign unidentified alert to worker1 as ENGINEER', 'PATCH', `/projects/${V('project1')}/safety-alerts/{{alertA}}`, { auth: 'engineer1Token', body: { workerId: V('worker1') }, expect: 200,
+    extra: ['pm.test("assigned and reviewed", function () { const a = pm.response.json(); pm.expect(a.worker).to.not.equal(null); pm.expect(a.reviewedAt).to.be.a("string"); pm.expect(a.reviewedBy.id).to.be.a("string"); });'] }),
+  test('Assign to a worker not on the project', 'PATCH', `/projects/${V('project1')}/safety-alerts/{{alertA}}`, { auth: 'adminToken', body: { workerId: '00000000-0000-4000-8000-00000000ffff' }, expect: 400 }),
+  test('Assign with a malformed worker id', 'PATCH', `/projects/${V('project1')}/safety-alerts/{{alertA}}`, { auth: 'adminToken', body: { workerId: 'nope' }, expect: 400 }),
+  test('Review alert empty body', 'PATCH', `/projects/${V('project1')}/safety-alerts/{{alertA}}`, { auth: 'adminToken', body: {}, expect: 400 }),
+  test('Review alert as CLIENT', 'PATCH', `/projects/${V('project1')}/safety-alerts/{{alertA}}`, { auth: 'client1Token', body: { reviewed: true }, expect: 403 }),
+  test('Review alert as unassigned ENGINEER', 'PATCH', `/projects/${V('project1')}/safety-alerts/{{alertA}}`, { auth: 'engineer2Token', body: { reviewed: true }, expect: 404 }),
+  test('Review unknown alert', 'PATCH', `/projects/${V('project1')}/safety-alerts/00000000-0000-4000-8000-00000000aaaa`, { auth: 'adminToken', body: { reviewed: true }, expect: 404 }),
+  test('Clear assignment back to unidentified', 'PATCH', `/projects/${V('project1')}/safety-alerts/{{alertA}}`, { auth: 'adminToken', body: { workerId: null }, expect: 200,
+    extra: ['pm.test("unidentified again", function () { pm.expect(pm.response.json().worker).to.equal(null); });'] }),
+  test('Re-assign to worker1 for history', 'PATCH', `/projects/${V('project1')}/safety-alerts/{{alertA}}`, { auth: 'adminToken', body: { workerId: V('worker1') }, expect: 200 }),
+  // Worker history and worker privacy
+  test('Worker history as ADMIN', 'GET', `/projects/${V('project1')}/workers/${V('worker1')}`, { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("has attendance and violations, no embedding", function () { const b = pm.response.json(); pm.expect(b.safety.totalViolations).to.be.at.least(1); pm.expect(b.attendance.records).to.be.an("array"); pm.expect(pm.response.text()).to.not.include("faceEmbedding"); });'] }),
+  test('Worker history as CLIENT', 'GET', `/projects/${V('project1')}/workers/${V('worker1')}`, { auth: 'client1Token', expect: 403 }),
+  test('Worker history unknown worker', 'GET', `/projects/${V('project1')}/workers/00000000-0000-4000-8000-00000000bbbb`, { auth: 'adminToken', expect: 404 }),
+  test('Worker history as other project ENGINEER', 'GET', `/projects/${V('project1')}/workers/${V('worker1')}`, { auth: 'engineer2Token', expect: 404 }),
+  test('Workers list as CLIENT', 'GET', `/projects/${V('project1')}/workers`, { auth: 'client1Token', expect: 403 }),
+  test('Workers list as ENGINEER', 'GET', `/projects/${V('project1')}/workers`, { auth: 'engineer1Token', expect: 200 }),
+  test('Attendance as CLIENT hides names', 'GET', `/projects/${V('project1')}/attendance`, { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("totals but no names", function () { const b = pm.response.json(); pm.expect(b.namesHidden).to.equal(true); pm.expect(b.workers).to.eql([]); pm.expect(b.totalCheckins).to.be.a("number"); });'] }),
+  test('Attendance as ADMIN shows names', 'GET', `/projects/${V('project1')}/attendance`, { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("names visible", function () { pm.expect(pm.response.json().namesHidden).to.equal(false); });'] }),
+  test('Analytics as ADMIN has violations by worker', 'GET', `/projects/${V('project1')}/analytics`, { auth: 'adminToken', expect: 200,
+    extra: ['pm.test("byWorker + identified/unidentified", function () { const s = pm.response.json().safety; pm.expect(s.byWorker).to.be.an("array"); pm.expect(s.identified).to.be.a("number"); pm.expect(s.unidentified).to.be.a("number"); });'] }),
+  test('Analytics as CLIENT has no worker breakdown', 'GET', `/projects/${V('project1')}/analytics`, { auth: 'client1Token', expect: 200,
+    extra: ['pm.test("no byWorker, counts kept", function () { const s = pm.response.json().safety; pm.expect(s.byWorker).to.equal(undefined); pm.expect(s.unidentified).to.be.a("number"); });'] }),
+  test('Live detections as CLIENT hide worker identity', 'GET', `/detections/latest?cameraId=${V('cameraWorkArea')}`, { auth: 'client1Token', expect: 200,
+    extra: [everyAlert('a.worker === null', 'alerts carry no worker for clients')] }),
+  // Unknown visitors (entrance log)
+  test('Unknown visitor without token', 'POST', '/internal/unknown-visitor', { body: { cameraId: V('cameraEntrance'), frameImageBase64: TINY_JPEG }, expect: 401 }),
+  test('Unknown visitor missing image', 'POST', '/internal/unknown-visitor', { headers: INTERNAL, body: { cameraId: V('cameraEntrance') }, expect: 400 }),
+  test('Unknown visitor bad similarity', 'POST', '/internal/unknown-visitor', { headers: INTERNAL, body: { cameraId: V('cameraEntrance'), frameImageBase64: TINY_JPEG, closestSimilarity: 7 }, expect: 400 }),
+  test('Unknown visitor unknown camera', 'POST', '/internal/unknown-visitor', { headers: INTERNAL, body: { cameraId: '00000000-0000-4000-8000-00000000cccc', frameImageBase64: TINY_JPEG }, expect: 404 }),
+  test('Unknown visitor recorded', 'POST', '/internal/unknown-visitor', { headers: INTERNAL, body: { cameraId: V('cameraEntrance'), frameImageBase64: TINY_JPEG, closestSimilarity: 0.41 }, expect: 201,
+    extra: ['pm.test("snapshot stored", function () { pm.expect(pm.response.json().imageUrl).to.be.a("string"); });'] }),
+  test('Unknown visitors list as ENGINEER', 'GET', `/projects/${V('project1')}/attendance/unknown-visitors`, { auth: 'engineer1Token', expect: 200,
+    extra: ['pm.test("has the visitor", function () { pm.expect(pm.response.json().total).to.be.at.least(1); });'] }),
+  test('Unknown visitors list as CLIENT', 'GET', `/projects/${V('project1')}/attendance/unknown-visitors`, { auth: 'client1Token', expect: 403 }),
+  test('Unknown visitors list as other project ENGINEER', 'GET', `/projects/${V('project1')}/attendance/unknown-visitors`, { auth: 'engineer2Token', expect: 404 }),
+  // Always-on monitoring camera list
+  test('Internal camera list without token', 'GET', '/internal/cameras', { expect: 401 }),
+  test('Internal camera list', 'GET', '/internal/cameras', { headers: INTERNAL, expect: 200,
+    extra: ['pm.test("network sources only", function () { pm.response.json().forEach(function (c) { pm.expect(["rtsp", "http", "rtmp", "file"]).to.include(c.sourceType); pm.expect(c.source).to.be.a("string"); }); });'] }),
+  // Clip errors don't leak ffmpeg internals.
+  test('Record clip on unreachable camera hides ffmpeg detail', 'POST', `/cameras/${V('cameraWorkArea')}/record-clip`, { auth: 'adminToken', expect: [409, 422, 502, 503, 504],
+    extra: ['pm.test("no ffmpeg internals", function () { pm.expect(pm.response.text().toLowerCase()).to.not.include("ffmpeg"); });'] }),
+];
+folders.push({ name: '21 Safety review, worker privacy & unknown visitors', item: reviewItems });
+
 const collection = {
   info: {
     name: 'BuildSite 360 — Full E2E',

@@ -63,6 +63,9 @@ function renderPdf(summary, reportType) {
     // --- Safety ---
     heading('Safety Violations');
     line(`Total violations: ${summary.safety.totalViolations}`);
+    // Counts only: the PDF is readable by the client, and worker identities are
+    // company-internal (per-worker detail lives in staff analytics).
+    line(`Matched to an enrolled worker: ${summary.safety.identified ?? 0}   |   Unidentified person: ${summary.safety.unidentified ?? 0}`);
     if (summary.safety.byType.length === 0) {
       line('No violations recorded in this period.');
     } else {

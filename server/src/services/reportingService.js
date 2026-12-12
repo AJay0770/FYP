@@ -51,6 +51,8 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
     violationsByCamera,
     materialSummary,
     budget,
+    violationsByWorker,
+    unidentifiedCount,
   ] = await Promise.all([
     prisma.siteUpdate.count({ where: { projectId, createdAt: dateFilter } }),
 
@@ -103,7 +105,24 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
     // Whole-project budget figures (not limited to the date window): the
     // estimate and client budget are project totals, and so is spend to date.
     budgetOverview(projectId),
+
+    // Violations attributed to enrolled workers (face match or a manual
+    // assignment), and the ones nobody was matched to.
+    prisma.safetyAlert.groupBy({
+      by: ['workerId'],
+      where: { projectId, createdAt: dateFilter, workerId: { not: null } },
+      _count: { _all: true },
+      orderBy: { _count: { workerId: 'desc' } },
+      take: 20,
+    }),
+    prisma.safetyAlert.count({ where: { projectId, createdAt: dateFilter, workerId: null } }),
   ]);
+
+  const violatorIds = violationsByWorker.map((v) => v.workerId);
+  const violators = violatorIds.length
+    ? await prisma.worker.findMany({ where: { id: { in: violatorIds } }, select: { id: true, name: true, employeeId: true } })
+    : [];
+  const violatorById = new Map(violators.map((w) => [w.id, w]));
 
   // Resolve camera names for the per-camera violation breakdown.
   const cameraIds = violationsByCamera.map((v) => v.cameraId);
@@ -140,6 +159,16 @@ async function getProjectSummary(projectId, { startDate, endDate } = {}) {
         cameraId: v.cameraId,
         cameraName: cameraById.get(v.cameraId)?.name ?? 'Unknown',
         zone: cameraById.get(v.cameraId)?.zone ?? null,
+        count: v._count._all,
+      })),
+      unidentified: unidentifiedCount,
+      identified: violationsByWorker.reduce((sum, v) => sum + v._count._all, 0),
+      // Worker names: staff only. routes/analytics.js strips this for clients
+      // and the PDF (readable by clients) never prints it.
+      byWorker: violationsByWorker.map((v) => ({
+        workerId: v.workerId,
+        name: violatorById.get(v.workerId)?.name ?? 'Removed worker',
+        employeeId: violatorById.get(v.workerId)?.employeeId ?? null,
         count: v._count._all,
       })),
     },

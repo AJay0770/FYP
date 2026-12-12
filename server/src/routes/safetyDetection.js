@@ -33,6 +33,7 @@ const { authenticateToken, authenticateTokenAllowQuery } = require('../middlewar
 const { userHasProjectAccess } = require('../utils/projectAccess');
 const { classifySource, isWellFormed } = require('../utils/cameraSource');
 const { getIO } = require('../sockets/io');
+const { seesWorkers, alertFor, redactDetections, emitSplit } = require('../utils/workerPrivacy');
 
 const AI_SERVICE_URL = (
   process.env.SAFETY_STREAM_URL || `http://127.0.0.1:${process.env.STREAM_PORT || 8554}`
@@ -331,7 +332,7 @@ router.get('/detections/latest', authenticateToken, async (req, res) => {
       : null,
     sourceType: target.type,
     aiService,
-    detections: snapshot?.detections ?? [],
+    detections: seesWorkers(req.user) ? snapshot?.detections ?? [] : redactDetections(snapshot?.detections ?? []),
     // Matches the trained model's real classes (ai-service/TRAINING.md): `head`
     // is a bare head with no helmet - the actual NO_HELMET violation signal,
     // not a separate concept. Vests are not reported: there is no "missing
@@ -352,7 +353,7 @@ router.get('/detections/latest', authenticateToken, async (req, res) => {
           uptimeSeconds: snapshot.uptimeSeconds,
         }
       : null,
-    alerts,
+    alerts: alerts.map((a) => alertFor(req.user, a)),
     fetchedAt: new Date().toISOString(),
   });
 });
@@ -397,16 +398,8 @@ internalRouter.post('/detections', internalAuth, async (req, res) => {
 
     latestDetections.set(camera.id, { snapshot, receivedAt: Date.now() });
 
-    const io = getIO();
-    if (io) {
-      io.to(`project:${camera.projectId}`).emit('safety:detections', {
-        cameraId: camera.id,
-        cameraName: camera.name,
-        zone: camera.zone,
-        ...snapshot,
-        at: new Date().toISOString(),
-      });
-    }
+    const payload = { cameraId: camera.id, cameraName: camera.name, zone: camera.zone, ...snapshot, at: new Date().toISOString() };
+    emitSplit(getIO(), camera.projectId, 'safety:detections', payload, (p) => ({ ...p, detections: redactDetections(p.detections) }));
 
     res.status(202).json({ accepted: true });
   } catch (err) {

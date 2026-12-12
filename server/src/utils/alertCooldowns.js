@@ -30,8 +30,15 @@ setInterval(() => {
   }
 }, 5 * 60_000).unref();
 
-function cooldownKey(cameraId, workerId, violationType) {
-  return `${cameraId}:${workerId || 'unidentified'}:${violationType}`;
+/**
+ * An enrolled worker is one subject; an unidentified person is identified by
+ * the AI service's subjectKey (tracked head box or unknown-face cluster), so
+ * two different unidentified people never share a slot. A caller that sends no
+ * subjectKey falls back to the old shared 'unidentified' slot.
+ */
+function cooldownKey(cameraId, workerId, violationType, subjectKey = null) {
+  const who = workerId || (subjectKey ? `unidentified:${subjectKey}` : 'unidentified');
+  return `${cameraId}:${who}:${violationType}`;
 }
 
 /** Forget every cooldown for one camera, so its next violation alerts at once. */

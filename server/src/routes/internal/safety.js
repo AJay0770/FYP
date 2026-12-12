@@ -4,6 +4,7 @@ const prisma = require('../../utils/prisma');
 const internalAuth = require('../../middleware/internalAuth');
 const { uploadBuffer } = require('../../utils/s3');
 const { getIO } = require('../../sockets/io');
+const { emitSplit, redactAlert } = require('../../utils/workerPrivacy');
 
 // Cooldown window and keying are explained in utils/alertCooldowns.js.
 const { COOLDOWN_MS, lastAlertAt, cooldownKey: makeCooldownKey } = require('../../utils/alertCooldowns');
@@ -14,7 +15,7 @@ const MAX_FRAME_BYTES = 10 * 1024 * 1024; // 10MB decoded
 // POST /api/internal/safety-alert
 router.post('/safety-alert', internalAuth, async (req, res) => {
   try {
-    const { cameraId, workerId, violationType, confidence, frameImageBase64 } = req.body;
+    const { cameraId, workerId, violationType, confidence, frameImageBase64, subjectKey } = req.body;
 
     // workerId is optional: without it the violation is recorded as
     // unidentified (a bare head the AI service could not match to an
@@ -47,7 +48,13 @@ router.post('/safety-alert', internalAuth, async (req, res) => {
       }
     }
 
-    const cooldownKey = makeCooldownKey(cameraId, workerId, violationType);
+    // subjectKey tells unidentified people apart (the AI service's per-person
+    // track id or unknown-face cluster). Without it every unidentified person on
+    // a camera shared one cooldown slot, so a second bare-headed visitor within
+    // 15 minutes was silently dropped. Bounded so a caller can't grow the map
+    // with huge keys.
+    const subject = typeof subjectKey === 'string' && /^[A-Za-z0-9:_-]{1,64}$/.test(subjectKey) ? subjectKey : null;
+    const cooldownKey = makeCooldownKey(cameraId, workerId, violationType, subject);
     const previous = lastAlertAt.get(cooldownKey);
     const now = Date.now();
 
@@ -107,10 +114,8 @@ router.post('/safety-alert', internalAuth, async (req, res) => {
       },
     });
 
-    const io = getIO();
-    if (io) {
-      io.to(`project:${camera.projectId}`).emit('safety:alert', alert);
-    }
+    // Staff see who it was; the project's client sees that it happened.
+    emitSplit(getIO(), camera.projectId, 'safety:alert', alert, redactAlert);
 
     res.status(201).json(alert);
   } catch (err) {

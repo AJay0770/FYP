@@ -83,6 +83,7 @@ app.use('/api', safetyDetection.router);
 app.use('/api/internal', require('./routes/internal/safety'));
 app.use('/api/internal', require('./routes/internal/attendance'));
 app.use('/api/internal', require('./routes/internal/workers'));
+app.use('/api/internal', require('./routes/internal/cameras'));
 app.use('/api/internal', safetyDetection.internalRouter);
 
 // Billing

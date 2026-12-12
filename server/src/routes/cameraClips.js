@@ -122,7 +122,16 @@ router.post('/:id/record-clip', authenticateToken, async (req, res) => {
         .catch(() => {});
     }
 
-    res.status(err.statusCode || 500).json({ error: err.message || 'Internal server error' });
+    // ffmpeg's stderr (in err.message for 502/504) names internal paths and
+    // the camera source, so it stays in the server log. 4xx messages are our
+    // own, written for the user, and pass through.
+    const status = err.statusCode || 500;
+    const message =
+      status === 502 ? 'Could not record from this camera. Check that it is online and try again.'
+      : status === 504 ? 'The camera did not respond in time. Try again in a moment.'
+      : status < 500 ? err.message
+      : 'Internal server error';
+    res.status(status).json({ error: message });
   } finally {
     if (tempPath) await fs.unlink(tempPath).catch(() => {});
   }

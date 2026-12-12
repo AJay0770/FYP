@@ -1,4 +1,5 @@
 const { userHasProjectAccess } = require('../utils/projectAccess');
+const { roleRoom } = require('../utils/workerPrivacy');
 
 function registerRoomHandlers(io, socket) {
   socket.on('project:join', async (payload) => {
@@ -15,6 +16,9 @@ function registerRoomHandlers(io, socket) {
       }
 
       socket.join(`project:${projectId}`);
+      // Staff vs client room, so events naming workers reach staff only
+      // (utils/workerPrivacy.js).
+      socket.join(roleRoom(projectId, socket.user));
       socket.emit('project:joined', { projectId });
     } catch (err) {
       console.error('project:join error:', err);

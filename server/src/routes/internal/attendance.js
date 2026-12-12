@@ -3,6 +3,10 @@ const router = express.Router();
 const prisma = require('../../utils/prisma');
 const internalAuth = require('../../middleware/internalAuth');
 const { getIO } = require('../../sockets/io');
+const { emitSplit, staffRoom } = require('../../utils/workerPrivacy');
+const { uploadBuffer } = require('../../utils/s3');
+
+const MAX_FRAME_BYTES = 5 * 1024 * 1024; // decoded snapshot cap
 
 /**
  * The site's current calendar day, as UTC midnight.
@@ -75,14 +79,61 @@ router.post('/attendance-record', internalAuth, async (req, res) => {
       throw err;
     }
 
-    const io = getIO();
-    if (io) {
-      io.to(`project:${worker.projectId}`).emit('attendance:checkin', record);
-    }
+    // Clients get the event (so counts refresh) but not who checked in.
+    emitSplit(getIO(), worker.projectId, 'attendance:checkin', record, (r) => ({ ...r, workerId: null, worker: null }));
 
     res.status(201).json(record);
   } catch (err) {
     console.error('Attendance record error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/internal/unknown-visitor { cameraId, frameImageBase64, closestSimilarity? }
+//
+// A face the AI service saw on a site camera that matched no enrolled worker.
+// Stores the snapshot (never an embedding - an unknown visitor's biometric
+// data is not kept) and pushes it live to the project's staff. The AI service
+// de-duplicates the same unknown face, so this records each visit once.
+router.post('/unknown-visitor', internalAuth, async (req, res) => {
+  try {
+    const { cameraId, frameImageBase64, closestSimilarity } = req.body || {};
+    if (!cameraId || typeof frameImageBase64 !== 'string' || !frameImageBase64) {
+      return res.status(400).json({ error: 'cameraId and frameImageBase64 are required' });
+    }
+    let similarity = null;
+    if (closestSimilarity !== undefined && closestSimilarity !== null) {
+      similarity = Number(closestSimilarity);
+      if (!Number.isFinite(similarity) || similarity < -1 || similarity > 1) {
+        return res.status(400).json({ error: 'closestSimilarity must be between -1 and 1' });
+      }
+    }
+    const camera = await prisma.camera.findUnique({ where: { id: String(cameraId) }, select: { id: true, projectId: true, name: true, zone: true } });
+    if (!camera) return res.status(404).json({ error: 'Camera not found' });
+
+    const buffer = Buffer.from(frameImageBase64.replace(/^data:image\/\w+;base64,/, ''), 'base64');
+    if (buffer.length === 0) return res.status(400).json({ error: 'frameImageBase64 is not valid base64' });
+    if (buffer.length > MAX_FRAME_BYTES) return res.status(413).json({ error: 'Frame image too large' });
+
+    let imageUrl;
+    try {
+      imageUrl = (await uploadBuffer(buffer, 'unknown-visitor.jpg', 'image/jpeg')).url;
+    } catch (uploadErr) {
+      // Unlike a safety alert, a visitor entry is only its photo - without
+      // storage there is nothing worth saving, so tell the caller to retry.
+      console.error('Unknown visitor upload failed:', uploadErr.message || uploadErr.code || uploadErr.name);
+      return res.status(503).json({ error: 'Object storage unavailable' });
+    }
+
+    const visitor = await prisma.unknownVisitor.create({
+      data: { projectId: camera.projectId, cameraId: camera.id, imageUrl, closestSimilarity: similarity === null ? null : Math.round(similarity * 10000) / 10000 },
+    });
+    const payload = { ...visitor, closestSimilarity: similarity, camera: { id: camera.id, name: camera.name, zone: camera.zone } };
+    const io = getIO();
+    if (io) io.to(staffRoom(camera.projectId)).emit('attendance:unknown-visitor', payload);
+    res.status(201).json(payload);
+  } catch (err) {
+    console.error('Unknown visitor error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

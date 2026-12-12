@@ -3,6 +3,7 @@ const router = express.Router({ mergeParams: true });
 const { authenticateToken } = require('../middleware/auth');
 const { userHasProjectAccess } = require('../utils/projectAccess');
 const { getProjectSummary } = require('../services/reportingService');
+const { seesWorkers } = require('../utils/workerPrivacy');
 
 // GET /api/projects/:id/analytics?startDate=&endDate= (role-scoped)
 router.get('/', authenticateToken, async (req, res) => {
@@ -19,6 +20,8 @@ router.get('/', authenticateToken, async (req, res) => {
 
     if (!summary) return res.status(404).json({ error: 'Project not found' });
 
+    // Who violated is company-internal; clients keep the identified/unidentified counts.
+    if (!seesWorkers(req.user)) delete summary.safety.byWorker;
     res.json(summary);
   } catch (err) {
     // Bad startDate/endDate (raised on purpose, with a user-facing message).
