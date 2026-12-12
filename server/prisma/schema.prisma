@@ -27,6 +27,9 @@ model User {
   emailVerifyExpires   DateTime?
   inviteTokenHash      String?   @unique
   inviteExpires        DateTime?
+  // Forgot password: hash of the emailed one-time token, 1h expiry.
+  passwordResetTokenHash String?   @unique
+  passwordResetExpires   DateTime?
   // Deactivated users can neither log in nor refresh a session.
   isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
@@ -41,6 +44,7 @@ model User {
   chatMessages      ChatMessage[]
   subscription      Subscription?
   mediaAssets       MediaAsset[]
+  alertsReviewed    SafetyAlert[]      @relation("AlertsReviewed")
 
   @@map("users")
 }
@@ -98,6 +102,7 @@ model Project {
   attendanceRecs  AttendanceRecord[]
   reports         Report[]
   mediaAssets     MediaAsset[]
+  unknownVisitors UnknownVisitor[]
 
   // Estimation & budget
   landDetail        LandDetail?
@@ -150,6 +155,7 @@ model SiteUpdate {
   mediaType MediaType @default(IMAGE)
   createdAt DateTime @default(now())
 
+  @@index([projectId, createdAt])
   @@map("site_updates")
 }
 
@@ -200,6 +206,7 @@ model Camera {
   // Relations
   safetyAlerts SafetyAlert[]
   mediaAssets  MediaAsset[]
+  unknownVisitors UnknownVisitor[]
 
   @@map("cameras")
 }
@@ -221,18 +228,22 @@ model SafetyAlert {
   project           Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   cameraId          String
   camera            Camera   @relation(fields: [cameraId], references: [id], onDelete: Cascade)
-  // Nullable so historical/seeded rows predating per-worker attribution stay
-  // valid, but the internal endpoint that creates new alerts requires it: a
-  // violation is only ever recorded once matched to a specific enrolled
-  // worker (see services/safety_detector integration), not raised against an
-  // unidentified person.
+  // Null = unidentified: the face near the violation matched no enrolled worker
+  // (or no face was visible). Those alerts are still recorded, and an admin or
+  // engineer can later assign one to a worker (PATCH .../safety-alerts/:id).
   workerId          String?
   worker            Worker?  @relation(fields: [workerId], references: [id], onDelete: SetNull)
   violationType     ViolationType
   confidenceScore   Decimal
   frameImageUrl     String
+  // Set when an admin/engineer reviews the alert (acknowledge or assign).
+  reviewedAt        DateTime?
+  reviewedById      String?
+  reviewedBy        User?    @relation("AlertsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
   createdAt         DateTime @default(now())
 
+  @@index([projectId, createdAt])
+  @@index([workerId])
   @@map("safety_alerts")
 }
 
@@ -256,6 +267,7 @@ model ChatMessage {
   mediaAsset   MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
   createdAt    DateTime    @default(now())
 
+  @@index([projectId, createdAt])
   @@map("chat_messages")
 }
 
@@ -272,6 +284,9 @@ model Worker {
   attendanceRecords AttendanceRecord[]
   safetyAlerts      SafetyAlert[]
 
+  // One employee ID identifies one person on a project; enrolling it twice
+  // would split their attendance and violations across two records.
+  @@unique([projectId, employeeId])
   @@map("workers")
 }
 
@@ -287,7 +302,26 @@ model AttendanceRecord {
   createdAt       DateTime @default(now())
 
   @@unique([workerId, date])
+  @@index([projectId, date])
   @@map("attendance_records")
+}
+
+// A face seen on a site camera (attendance scan or always-on entrance camera)
+// that matched no enrolled worker. Only a snapshot is kept - never an
+// embedding - so an unknown visitor's biometric data is not stored.
+model UnknownVisitor {
+  id                String   @id @default(uuid())
+  projectId         String
+  project           Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  cameraId          String?
+  camera            Camera?  @relation(fields: [cameraId], references: [id], onDelete: SetNull)
+  imageUrl          String
+  // Best similarity to any enrolled worker (below the match threshold).
+  closestSimilarity Decimal? @db.Decimal(5, 4)
+  seenAt            DateTime @default(now())
+
+  @@index([projectId, seenAt])
+  @@map("unknown_visitors")
 }
 
 model Subscription {
