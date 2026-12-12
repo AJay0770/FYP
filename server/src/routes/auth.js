@@ -47,6 +47,8 @@ const resendEmailLimiter = rateLimit({ windowMs: 60 * 1000, max: 1, key: emailKe
 // 15 minutes however many IPs they come from (the IP limit above can't).
 const accountFailures = failureLimiter({ windowMs: FIFTEEN_MIN, max: 10 });
 const forgotIpLimiter = rateLimit({ windowMs: FIFTEEN_MIN, max: 10 });
+// Its own budget, so reset attempts don't eat into verify/invite links (and vice versa).
+const resetLimiter = rateLimit({ windowMs: FIFTEEN_MIN, max: 30 });
 const forgotEmailLimiter = rateLimit({ windowMs: 60 * 1000, max: 1, key: emailKey, message: 'Please wait a minute before requesting another email.' });
 const changeLimiter = rateLimit({ windowMs: FIFTEEN_MIN, max: 10, key: (req) => (req.user ? `user:${req.user.userId}` : req.ip) });
 
@@ -465,7 +467,7 @@ router.post('/forgot-password', forgotIpLimiter, forgotEmailLimiter, async (req,
 // Single use (the hash is cleared), 1h expiry. A successful reset bumps
 // tokenVersion, which signs the account out everywhere - if the reset was
 // needed because someone else had the password, their session ends too.
-router.post('/reset-password', tokenLimiter, async (req, res) => {
+router.post('/reset-password', resetLimiter, async (req, res) => {
   try {
     const { token, password, confirmPassword } = req.body || {};
     if (typeof token !== 'string' || !token.trim()) {
