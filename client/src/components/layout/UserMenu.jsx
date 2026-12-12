@@ -1,9 +1,12 @@
+import { useState } from 'react'
 import { Avatar, Badge, Icon, statusVariant } from '../ui'
+import ChangePasswordModal from '../auth/ChangePasswordModal'
 import usePopover from './usePopover'
 
 /** Signed-in user and Log out (the same logout the header button used). */
 export default function UserMenu({ user, onLogout }) {
   const pop = usePopover()
+  const [changing, setChanging] = useState(false)
   const display = user.name || user.email
 
   return (
@@ -41,6 +44,17 @@ export default function UserMenu({ user, onLogout }) {
               className="topbar-menu__item"
               onClick={() => {
                 pop.close()
+                setChanging(true)
+              }}
+            >
+              <Icon name="lock" size={16} />
+              <span className="topbar-menu__item-main">Change password</span>
+            </button>
+            <button
+              type="button"
+              className="topbar-menu__item"
+              onClick={() => {
+                pop.close()
                 onLogout()
               }}
             >
@@ -50,6 +64,7 @@ export default function UserMenu({ user, onLogout }) {
           </div>
         </div>
       )}
+      <ChangePasswordModal open={changing} onClose={() => setChanging(false)} />
     </div>
   )
 }

@@ -42,4 +42,34 @@ const emailKey = (req) => {
   return email ? `email:${email}` : null;
 };
 
-module.exports = { rateLimit, emailKey };
+/**
+ * Counts FAILED attempts per key (e.g. per account) instead of all requests,
+ * so a user who signs in successfully is never slowed down, while guessing
+ * one account's password is capped no matter how many IPs it comes from.
+ * Same in-memory caveat as rateLimit() above.
+ */
+function failureLimiter({ windowMs, max }) {
+  const fails = new Map(); // key -> { count, resetAt }
+  const sweep = setInterval(() => {
+    const now = Date.now();
+    for (const [k, v] of fails) if (v.resetAt <= now) fails.delete(k);
+  }, Math.max(windowMs, 60 * 1000));
+  sweep.unref();
+  return {
+    /** Seconds until the key may try again, or 0 if it is not blocked. */
+    blockedFor(key) {
+      const e = fails.get(key);
+      if (!e || e.resetAt <= Date.now() || e.count < max) return 0;
+      return Math.ceil((e.resetAt - Date.now()) / 1000);
+    },
+    fail(key) {
+      const now = Date.now();
+      const e = fails.get(key);
+      if (!e || e.resetAt <= now) fails.set(key, { count: 1, resetAt: now + windowMs });
+      else e.count += 1;
+    },
+    reset(key) { fails.delete(key); },
+  };
+}
+
+module.exports = { rateLimit, emailKey, failureLimiter };

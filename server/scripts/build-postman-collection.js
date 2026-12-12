@@ -137,6 +137,8 @@ const E2E_TOKENS = {
   verifyExpired: 'e2e-verify-token-expired',
   inviteValid: 'e2e-invite-token-valid',
   inviteExpired: 'e2e-invite-token-expired',
+  resetValid: 'e2e-reset-token-valid',
+  resetExpired: 'e2e-reset-token-expired',
 };
 const codeIs = (code) => `pm.test("code is ${code}", function () { pm.expect(pm.response.json().code).to.equal("${code}"); });`;
 
@@ -163,7 +165,9 @@ folders.push({
     // the "not configured" path (503 when GOOGLE_CLIENT_ID is unset).
     test('Google sign-in without credential', 'POST', '/auth/google', { body: {}, expect: [400, 503] }),
     test('Google sign-in with forged credential', 'POST', '/auth/google', { body: { credential: 'eyJhbGciOiJSUzI1NiJ9.e30.forged' }, expect: [401, 503] }),
-    test('Password login on Google-only account', 'POST', '/auth/login', { body: { email: 'googleonly@test.com', password: 'password123' }, expect: 400, extra: [codeIs('USE_GOOGLE')] }),
+    // Answers exactly like a wrong password, so the account type isn't revealed.
+    test('Password login on Google-only account', 'POST', '/auth/login', { body: { email: 'googleonly@test.com', password: 'password123' }, expect: 401,
+      extra: ['pm.test("generic message, no code", function () { const b = pm.response.json(); pm.expect(b.error).to.equal("Invalid email or password"); pm.expect(b.code).to.equal(undefined); });'] }),
     // Admin user management (/api/admin/users): ADMIN only.
     test('Admin list users as ADMIN', 'GET', '/admin/users', { auth: 'adminToken', expect: 200,
       extra: [...NO_LEAK, 'pm.test("no token hashes", function () { const t = pm.response.text(); pm.expect(t).to.not.include("inviteTokenHash"); pm.expect(t).to.not.include("emailVerifyTokenHash"); pm.expect(t).to.not.include("tokenVersion"); });'] }),
@@ -185,7 +189,8 @@ folders.push({
     test('Admin resend invite', 'POST', '/admin/users/{{invitedViaApi}}/resend-invite', { auth: 'adminToken', expect: 200 }),
     test('Admin resend invite to active account', 'POST', `/admin/users/${V('engineer1')}/resend-invite`, { auth: 'adminToken', expect: 400 }),
     // Accepting an invitation
-    test('Login as invited engineer before setting password', 'POST', '/auth/login', { body: { email: 'invited@test.com', password: 'anything1' }, expect: 400, extra: [codeIs('PASSWORD_NOT_SET')] }),
+    test('Login as invited engineer before setting password', 'POST', '/auth/login', { body: { email: 'invited@test.com', password: 'anything1' }, expect: 401,
+      extra: ['pm.test("generic message, no code", function () { pm.expect(pm.response.json().code).to.equal(undefined); });'] }),
     test('Accept invite with mismatched passwords', 'POST', '/auth/accept-invite', { body: { token: E2E_TOKENS.inviteValid, password: 'NewPassword1', confirmPassword: 'NewPassword2' }, expect: 400 }),
     test('Accept invite with weak password', 'POST', '/auth/accept-invite', { body: { token: E2E_TOKENS.inviteValid, password: 'short', confirmPassword: 'short' }, expect: 400 }),
     test('Accept invite with unknown token', 'POST', '/auth/accept-invite', { body: { token: 'nope', password: 'NewPassword1', confirmPassword: 'NewPassword1' }, expect: 400, extra: [codeIs('TOKEN_INVALID')] }),
@@ -1209,6 +1214,55 @@ auditItems.push(
     ['pm.test("acknowledged as duplicate", function () { pm.expect(pm.response.json().duplicate).to.eql(true); });']),
 );
 folders.push({ name: '19 Audit regressions', item: auditItems });
+
+// ---------------------------------------------------------------------------
+// Password recovery, change password, and login hardening
+// ---------------------------------------------------------------------------
+const GENERIC_LOGIN = 'pm.test("generic invalid-login body", function () { const b = pm.response.json(); pm.expect(b.error).to.equal("Invalid email or password"); pm.expect(b.code).to.equal(undefined); });';
+const passwordItems = [
+  // Forgot password: same answer for known and unknown addresses.
+  test('Forgot password unknown email', 'POST', '/auth/forgot-password', { body: { email: 'nobody-{{$timestamp}}@test.com' }, expect: 200,
+    extra: ['pm.collectionVariables.set("forgotGeneric", pm.response.json().message);'] }),
+  test('Forgot password known email (same answer)', 'POST', '/auth/forgot-password', { body: { email: 'client2@test.com' }, expect: 200,
+    extra: ['pm.test("does not reveal whether the email exists", function () { pm.expect(pm.response.json().message).to.equal(pm.collectionVariables.get("forgotGeneric")); });'] }),
+  test('Forgot password again within a minute', 'POST', '/auth/forgot-password', { body: { email: 'client2@test.com' }, expect: 429 }),
+  test('Forgot password missing email', 'POST', '/auth/forgot-password', { body: {}, expect: 400 }),
+  // Reset password with the emailed token.
+  test('Reset password mismatched confirmation', 'POST', '/auth/reset-password', { body: { token: E2E_TOKENS.resetValid, password: 'BrandNewPass9', confirmPassword: 'BrandNewPass8' }, expect: 400 }),
+  test('Reset password weak password', 'POST', '/auth/reset-password', { body: { token: E2E_TOKENS.resetValid, password: 'short', confirmPassword: 'short' }, expect: 400 }),
+  test('Reset password unknown token', 'POST', '/auth/reset-password', { body: { token: 'nope', password: 'BrandNewPass9', confirmPassword: 'BrandNewPass9' }, expect: 400, extra: [codeIs('TOKEN_INVALID')] }),
+  test('Reset password expired token', 'POST', '/auth/reset-password', { body: { token: E2E_TOKENS.resetExpired, password: 'BrandNewPass9', confirmPassword: 'BrandNewPass9' }, expect: 400, extra: [codeIs('TOKEN_EXPIRED')] }),
+  test('Reset password missing token', 'POST', '/auth/reset-password', { body: { password: 'BrandNewPass9', confirmPassword: 'BrandNewPass9' }, expect: 400 }),
+  test('Reset password with valid token', 'POST', '/auth/reset-password', { body: { token: E2E_TOKENS.resetValid, password: 'BrandNewPass9', confirmPassword: 'BrandNewPass9' }, expect: 200 }),
+  test('Reset link is single-use', 'POST', '/auth/reset-password', { body: { token: E2E_TOKENS.resetValid, password: 'OtherNewPass9', confirmPassword: 'OtherNewPass9' }, expect: 400, extra: [codeIs('TOKEN_INVALID')] }),
+  test('Login with old password after reset', 'POST', '/auth/login', { body: { email: 'resetme@test.com', password: 'password123' }, expect: 401 }),
+  test('Login with new password after reset', 'POST', '/auth/login', { body: { email: 'resetme@test.com', password: 'BrandNewPass9' }, expect: 200, extra: NO_LEAK }),
+  // Change password while signed in.
+  test('Change password unauthenticated', 'POST', '/auth/change-password', { body: { currentPassword: 'password123', newPassword: 'ChangedPass9', confirmPassword: 'ChangedPass9' }, expect: 401 }),
+  test('Login as change-password user', 'POST', '/auth/login', { body: { email: 'changepw@test.com', password: 'password123' }, expect: 200,
+    extra: [
+      'pm.collectionVariables.set("changeToken", pm.response.json().accessToken);',
+      'pm.test("refresh cookie has SameSite and HttpOnly", function () { const c = String(pm.response.headers.get("Set-Cookie") || ""); pm.expect(c).to.match(/SameSite=/i); pm.expect(c).to.match(/HttpOnly/i); });',
+    ] }),
+  test('Change password wrong current password', 'POST', '/auth/change-password', { auth: 'changeToken', body: { currentPassword: 'wrong-one-1', newPassword: 'ChangedPass9', confirmPassword: 'ChangedPass9' }, expect: 400, extra: [codeIs('WRONG_PASSWORD')] }),
+  test('Change password mismatched confirmation', 'POST', '/auth/change-password', { auth: 'changeToken', body: { currentPassword: 'password123', newPassword: 'ChangedPass9', confirmPassword: 'ChangedPass8' }, expect: 400 }),
+  test('Change password weak new password', 'POST', '/auth/change-password', { auth: 'changeToken', body: { currentPassword: 'password123', newPassword: 'abcdefgh', confirmPassword: 'abcdefgh' }, expect: 400 }),
+  test('Change password same as current', 'POST', '/auth/change-password', { auth: 'changeToken', body: { currentPassword: 'password123', newPassword: 'password123', confirmPassword: 'password123' }, expect: 400 }),
+  test('Change password', 'POST', '/auth/change-password', { auth: 'changeToken', body: { currentPassword: 'password123', newPassword: 'ChangedPass9', confirmPassword: 'ChangedPass9' }, expect: 200,
+    extra: [...NO_LEAK, 'pm.test("returns a fresh session", function () { pm.expect(pm.response.json().accessToken).to.be.a("string"); });', 'pm.collectionVariables.set("changeTokenNew", pm.response.json().accessToken);'] }),
+  test('Old session rejected after password change', 'GET', '/auth/me', { auth: 'changeToken', expect: 401, extra: [codeIs('SESSION_REVOKED')] }),
+  test('New session works after password change', 'GET', '/auth/me', { auth: 'changeTokenNew', expect: 200 }),
+  test('Login with changed password', 'POST', '/auth/login', { body: { email: 'changepw@test.com', password: 'ChangedPass9' }, expect: 200 }),
+  // No account enumeration through login.
+  test('Login unknown email (generic)', 'POST', '/auth/login', { body: { email: 'nobody-here@test.com', password: 'whatever1' }, expect: 401, extra: [GENERIC_LOGIN] }),
+  test('Login Google-only account (same generic answer)', 'POST', '/auth/login', { body: { email: 'googleonly@test.com', password: 'whatever1' }, expect: 401, extra: [GENERIC_LOGIN] }),
+  // Per-account lockout: 10 failures lock the address, even the right password then gets 429.
+  ...Array.from({ length: 10 }, (_, i) => test(`Lockout: wrong password ${i + 1}/10`, 'POST', '/auth/login', { body: { email: 'lockme@test.com', password: `wrong-${i}-x1` }, expect: 401 })),
+  test('Lockout: 11th attempt is rate limited', 'POST', '/auth/login', { body: { email: 'lockme@test.com', password: 'wrong-11-x1' }, expect: 429 }),
+  test('Lockout: correct password also blocked while locked', 'POST', '/auth/login', { body: { email: 'lockme@test.com', password: 'password123' }, expect: 429 }),
+  test('Lockout does not affect other accounts', 'POST', '/auth/login', { body: { email: 'client2@test.com', password: 'password123' }, expect: 200 }),
+];
+folders.push({ name: '20 Password recovery & login hardening', item: passwordItems });
 
 const collection = {
   info: {

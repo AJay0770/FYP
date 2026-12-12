@@ -125,4 +125,21 @@ function sendInviteEmail({ to, name, link }) {
   });
 }
 
-module.exports = { sendReportEmail, sendVerificationEmail, sendInviteEmail, isConfigured };
+function sendPasswordResetEmail({ to, name, link }) {
+  return sendAccountEmail({
+    to,
+    link,
+    subject: 'Reset your BuildSite 360 password',
+    text: [
+      `Hi ${name || 'there'},`,
+      '',
+      'Someone (hopefully you) asked to reset the password for this account. Choose a new one here:',
+      link,
+      '',
+      'This link expires in 1 hour and can be used once. Resetting signs out every device.',
+      "If you didn't ask for this, you can ignore this email - your password stays the same.",
+    ].join('\n'),
+  });
+}
+
+module.exports = { sendReportEmail, sendVerificationEmail, sendInviteEmail, sendPasswordResetEmail, isConfigured };

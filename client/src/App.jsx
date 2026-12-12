@@ -14,6 +14,8 @@ import ContactPage from './pages/site/ContactPage'
 import NotFoundPage from './pages/site/NotFoundPage'
 import VerifyEmailPage from './pages/VerifyEmailPage'
 import AcceptInvitePage from './pages/AcceptInvitePage'
+import ForgotPasswordPage from './pages/ForgotPasswordPage'
+import ResetPasswordPage from './pages/ResetPasswordPage'
 import ProjectListPage from './pages/ProjectListPage'
 import DashboardPage from './pages/DashboardPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
@@ -57,7 +59,7 @@ function viewFromPath(path) {
   return null
 }
 
-const PUBLIC_PATHS = ['/', '/login', '/register', '/verify-email', '/accept-invite']
+const PUBLIC_PATHS = ['/', '/login', '/register', '/verify-email', '/accept-invite', '/forgot-password', '/reset-password']
 
 // ▼ EDIT: public marketing pages (pages/site). Shown signed in or out.
 const SITE_PAGES = {
@@ -164,6 +166,8 @@ function AppContent() {
   }
   if (path === '/verify-email') return <AuthLayout apiStatus={apiStatus}><VerifyEmailPage token={query.get('token')} /></AuthLayout>
   if (path === '/accept-invite') return <AuthLayout apiStatus={apiStatus}><AcceptInvitePage token={query.get('token')} /></AuthLayout>
+  if (path === '/forgot-password') return <AuthLayout apiStatus={apiStatus}><ForgotPasswordPage /></AuthLayout>
+  if (path === '/reset-password') return <AuthLayout apiStatus={apiStatus}><ResetPasswordPage token={query.get('token')} /></AuthLayout>
 
   // ---- Everything else is behind auth ----
   // Anything outside the app that isn't a known public page is a 404, not a

@@ -37,6 +37,10 @@ const ID = {
   boqCement: '00000000-0000-4000-8000-000000000501',
   sampleClient: '00000000-0000-4000-8000-000000000012',
   sampleProject: '00000000-0000-4000-8000-000000000103',
+  resetUser: '00000000-0000-4000-8000-000000000013',
+  resetExpiredUser: '00000000-0000-4000-8000-000000000014',
+  changePwUser: '00000000-0000-4000-8000-000000000015',
+  lockUser: '00000000-0000-4000-8000-000000000016',
 };
 
 const PASSWORD = 'password123';
@@ -49,6 +53,8 @@ const E2E_TOKENS = {
   verifyExpired: 'e2e-verify-token-expired',
   inviteValid: 'e2e-invite-token-valid',
   inviteExpired: 'e2e-invite-token-expired',
+  resetValid: 'e2e-reset-token-valid',
+  resetExpired: 'e2e-reset-token-expired',
 };
 const { hashToken } = require('../src/utils/authTokens');
 
@@ -117,6 +123,12 @@ async function main() {
         inviteTokenHash: hashToken(E2E_TOKENS.inviteExpired), inviteExpires: new Date(Date.now() - hour) },
       { id: ID.deactivatable, name: 'Deactivatable Engineer', email: 'deactivate@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
       { id: ID.sampleClient, name: 'Sample Client (Mr. Khan)', email: 'sampleclient@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
+      { id: ID.resetUser, name: 'Reset Client', email: 'resetme@test.com', passwordHash, role: 'CLIENT', emailVerified: true,
+        passwordResetTokenHash: hashToken(E2E_TOKENS.resetValid), passwordResetExpires: new Date(Date.now() + hour) },
+      { id: ID.resetExpiredUser, name: 'Expired Reset Client', email: 'resetexpired@test.com', passwordHash, role: 'CLIENT', emailVerified: true,
+        passwordResetTokenHash: hashToken(E2E_TOKENS.resetExpired), passwordResetExpires: new Date(Date.now() - hour) },
+      { id: ID.changePwUser, name: 'Change Password Engineer', email: 'changepw@test.com', passwordHash, role: 'ENGINEER', emailVerified: true },
+      { id: ID.lockUser, name: 'Lockout Client', email: 'lockme@test.com', passwordHash, role: 'CLIENT', emailVerified: true },
     ],
   });
 

@@ -20,6 +20,7 @@ function newOneTimeToken(ttlMs) {
 
 const VERIFY_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 const INVITE_TTL_MS = 72 * 60 * 60 * 1000; // 72h
+const RESET_TTL_MS = 60 * 60 * 1000; // 1h: a reset link is a live credential, keep it short
 
 /**
  * Where emailed links point. Not a secret, but a silent localhost default in
@@ -40,6 +41,26 @@ function signAccessToken(user) {
 }
 
 /**
+ * Options for the httpOnly refresh cookie (set and clear must match, or the
+ * browser keeps the old cookie).
+ *
+ * SameSite: 'lax' by default, which blocks the cookie on cross-site POSTs
+ * (CSRF). When the client and API live on different sites (e.g. Vercel +
+ * Render) the browser only sends the cookie with SameSite=None, which in turn
+ * requires Secure - set COOKIE_SAMESITE=none in that deployment.
+ */
+function refreshCookieOptions() {
+  const sameSite = (process.env.COOKIE_SAMESITE || 'lax').toLowerCase();
+  const allowed = ['lax', 'strict', 'none'].includes(sameSite) ? sameSite : 'lax';
+  return {
+    httpOnly: true,
+    sameSite: allowed,
+    secure: allowed === 'none' || process.env.NODE_ENV === 'production',
+    path: '/',
+  };
+}
+
+/**
  * Issues the same access token + httpOnly refresh cookie for every way of
  * signing in (password, Google), so the two can't drift apart.
  */
@@ -50,12 +71,8 @@ function issueSession(res, user) {
     process.env.JWT_REFRESH_SECRET,
     { expiresIn: '7d' }
   );
-  res.cookie('refreshToken', refreshToken, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
+  res.cookie('refreshToken', refreshToken, { ...refreshCookieOptions(), maxAge: 7 * 24 * 60 * 60 * 1000 });
   return { accessToken, user: { id: user.id, name: user.name, email: user.email, role: user.role } };
 }
 
-module.exports = { hashToken, newOneTimeToken, clientUrl, issueSession, signAccessToken, VERIFY_TTL_MS, INVITE_TTL_MS };
+module.exports = { hashToken, newOneTimeToken, clientUrl, issueSession, signAccessToken, refreshCookieOptions, VERIFY_TTL_MS, INVITE_TTL_MS, RESET_TTL_MS };

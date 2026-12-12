@@ -55,6 +55,7 @@ export default function LoginPage({ onSignedIn }) {
           onChange={(e) => setPassword(e.target.value)}
           required
         />
+        <p className="auth-forgot"><Link to="/forgot-password">Forgot password?</Link></p>
         <Button type="submit" disabled={loading || !email || !password} fullWidth>
           {loading ? 'Logging in…' : 'Log in'}
         </Button>

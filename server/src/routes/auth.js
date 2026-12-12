@@ -6,9 +6,9 @@ const { OAuth2Client } = require('google-auth-library');
 const prisma = require('../utils/prisma');
 const { authenticateToken } = require('../middleware/auth');
 const { passwordProblem } = require('../utils/passwordPolicy');
-const { hashToken, newOneTimeToken, clientUrl, issueSession, signAccessToken, VERIFY_TTL_MS } = require('../utils/authTokens');
-const { rateLimit, emailKey } = require('../utils/rateLimit');
-const { sendVerificationEmail } = require('../services/emailService');
+const { hashToken, newOneTimeToken, clientUrl, issueSession, signAccessToken, refreshCookieOptions, VERIFY_TTL_MS, RESET_TTL_MS } = require('../utils/authTokens');
+const { rateLimit, emailKey, failureLimiter } = require('../utils/rateLimit');
+const { sendVerificationEmail, sendPasswordResetEmail } = require('../services/emailService');
 
 // Syntax + "can this domain receive mail" (see utils/emailAddress.js). The
 // emailed link is still what proves the mailbox belongs to the user.
@@ -43,6 +43,17 @@ const tokenLimiter = rateLimit({ windowMs: FIFTEEN_MIN, max: 30 });
 // Resend: per IP, plus once a minute per address - matches the UI's 60s cooldown.
 const resendIpLimiter = rateLimit({ windowMs: FIFTEEN_MIN, max: 10 });
 const resendEmailLimiter = rateLimit({ windowMs: 60 * 1000, max: 1, key: emailKey, message: 'Please wait a minute before requesting another email.' });
+// Per ACCOUNT, counting only failures: 10 wrong passwords lock that address for
+// 15 minutes however many IPs they come from (the IP limit above can't).
+const accountFailures = failureLimiter({ windowMs: FIFTEEN_MIN, max: 10 });
+const forgotIpLimiter = rateLimit({ windowMs: FIFTEEN_MIN, max: 10 });
+const forgotEmailLimiter = rateLimit({ windowMs: 60 * 1000, max: 1, key: emailKey, message: 'Please wait a minute before requesting another email.' });
+const changeLimiter = rateLimit({ windowMs: FIFTEEN_MIN, max: 10, key: (req) => (req.user ? `user:${req.user.userId}` : req.ip) });
+
+// Compared against when the email is unknown, so "no such account" takes as
+// long as "wrong password" and response time can't reveal which emails exist.
+const DUMMY_HASH = bcrypt.hashSync('timing-equaliser-not-a-password', 12);
+const INVALID_LOGIN = { error: 'Invalid email or password' };
 
 async function startVerification(user) {
   const { token, tokenHash, expiresAt } = newOneTimeToken(VERIFY_TTL_MS);
@@ -194,24 +205,25 @@ router.post('/login', loginLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
+    const lockKey = `login:${email}`;
+    const wait = accountFailures.blockedFor(lockKey);
+    if (wait) {
+      res.set('Retry-After', String(wait));
+      return res.status(429).json({ error: 'Too many failed sign-in attempts for this account. Try again in a few minutes, or reset your password.', code: 'RATE_LIMITED' });
+    }
+
+    // Every "can't sign in with a password" case answers exactly like a wrong
+    // password (same status, same body, same bcrypt cost), so the response
+    // never tells an outsider whether an address exists, uses Google sign-in,
+    // or is an invited engineer without a password yet. The login page offers
+    // "Continue with Google" and "Forgot password" for the real owners.
     const user = await findByEmail(email);
-    if (!user) {
-      return res.status(401).json({ error: 'Invalid email or password' });
+    const valid = await bcrypt.compare(String(password), user?.passwordHash || DUMMY_HASH);
+    if (!user || !user.passwordHash || !valid) {
+      accountFailures.fail(lockKey);
+      return res.status(401).json(INVALID_LOGIN);
     }
-
-    if (!user.passwordHash) {
-      // No password at all: a Google-only account, or an invited engineer who
-      // hasn't set one yet. Tell them which way in actually works.
-      if (user.googleId || user.authProvider === 'GOOGLE') {
-        return res.status(400).json({ error: 'This account uses Google sign-in. Use "Continue with Google" instead.', code: 'USE_GOOGLE' });
-      }
-      return res.status(400).json({ error: 'This account has no password yet. Use the link in your invitation email to set one.', code: 'PASSWORD_NOT_SET' });
-    }
-
-    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
-    if (!isPasswordValid) {
-      return res.status(401).json({ error: 'Invalid email or password' });
-    }
+    accountFailures.reset(lockKey);
 
     // Checked only after the password, so these states aren't revealed to
     // someone who doesn't know the password.
@@ -408,13 +420,130 @@ router.post('/logout', async (req, res) => {
       }
     }
 
-    res.clearCookie('refreshToken', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-    });
+    res.clearCookie('refreshToken', refreshCookieOptions());
     res.json({ message: 'Logged out successfully' });
   } catch (err) {
     console.error('Logout error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/auth/forgot-password { email }
+//
+// Always the same answer, whether or not the address has an account, so this
+// can't be used to discover who is registered. Rate limited per IP and to one
+// email per address per minute (blunts email bombing).
+router.post('/forgot-password', forgotIpLimiter, forgotEmailLimiter, async (req, res) => {
+  const generic = { message: 'If an account exists for that email, a password reset link is on its way. It expires in 1 hour.' };
+  try {
+    const email = normEmail(req.body?.email);
+    if (!email) return res.status(400).json({ error: 'Email is required' });
+
+    const user = await findByEmail(email);
+    if (user && user.isActive) {
+      const { token, tokenHash, expiresAt } = newOneTimeToken(RESET_TTL_MS);
+      // A new request replaces any earlier link, so only the newest one works.
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordResetTokenHash: tokenHash, passwordResetExpires: expiresAt },
+      });
+      try {
+        await sendPasswordResetEmail({ to: user.email, name: user.name, link: `${clientUrl()}/reset-password?token=${token}` });
+      } catch (mailErr) {
+        console.error('Password reset email error:', mailErr.message || mailErr);
+      }
+    }
+    res.json(generic);
+  } catch (err) {
+    console.error('Forgot password error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/auth/reset-password { token, password, confirmPassword }
+//
+// Single use (the hash is cleared), 1h expiry. A successful reset bumps
+// tokenVersion, which signs the account out everywhere - if the reset was
+// needed because someone else had the password, their session ends too.
+router.post('/reset-password', tokenLimiter, async (req, res) => {
+  try {
+    const { token, password, confirmPassword } = req.body || {};
+    if (typeof token !== 'string' || !token.trim()) {
+      return res.status(400).json({ error: 'Reset token is required', code: 'TOKEN_INVALID' });
+    }
+    if (typeof password !== 'string' || password !== confirmPassword) {
+      return res.status(400).json({ error: 'Passwords do not match' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { passwordResetTokenHash: hashToken(token.trim()) } });
+    if (!user) {
+      return res.status(400).json({ error: 'This reset link is invalid or has already been used.', code: 'TOKEN_INVALID' });
+    }
+    if (!user.passwordResetExpires || user.passwordResetExpires < new Date()) {
+      return res.status(400).json({ error: 'This reset link has expired. Request a new one.', code: 'TOKEN_EXPIRED' });
+    }
+    if (!user.isActive) {
+      return res.status(403).json({ error: 'This account has been deactivated. Contact your administrator.', code: 'ACCOUNT_DISABLED' });
+    }
+    const weak = passwordProblem(password, { email: user.email, name: user.name });
+    if (weak) return res.status(400).json({ error: weak });
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: await bcrypt.hash(password, 12),
+        passwordResetTokenHash: null,
+        passwordResetExpires: null,
+        tokenVersion: { increment: 1 },
+        // Following the emailed link proves the mailbox, like verification does.
+        emailVerified: true,
+        emailVerifyTokenHash: null,
+        emailVerifyExpires: null,
+        // An invited engineer resetting instead of accepting is fine too.
+        inviteTokenHash: null,
+        inviteExpires: null,
+      },
+    });
+    accountFailures.reset(`login:${normEmail(user.email)}`);
+    res.json({ message: 'Password updated. You can now log in with your new password.', email: user.email });
+  } catch (err) {
+    console.error('Reset password error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/auth/change-password { currentPassword, newPassword, confirmPassword } (signed in)
+//
+// Requires the current password, signs out every OTHER session (tokenVersion
+// bump) and hands this device a fresh session so the user stays signed in.
+router.post('/change-password', authenticateToken, changeLimiter, async (req, res) => {
+  try {
+    const { currentPassword, newPassword, confirmPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword !== confirmPassword) {
+      return res.status(400).json({ error: 'New passwords do not match' });
+    }
+    const user = await prisma.user.findUnique({ where: { id: req.user.userId } });
+    if (!user) return res.status(401).json({ error: 'Invalid or expired token' });
+
+    if (!user.passwordHash) {
+      return res.status(400).json({ error: 'This account has no password yet. Use "Forgot password" on the sign-in page to set one.', code: 'PASSWORD_NOT_SET' });
+    }
+    if (typeof currentPassword !== 'string' || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+      return res.status(400).json({ error: 'Current password is incorrect', code: 'WRONG_PASSWORD' });
+    }
+    if (await bcrypt.compare(newPassword, user.passwordHash)) {
+      return res.status(400).json({ error: 'Choose a password different from your current one' });
+    }
+    const weak = passwordProblem(newPassword, { email: user.email, name: user.name });
+    if (weak) return res.status(400).json({ error: weak });
+
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await bcrypt.hash(newPassword, 12), tokenVersion: { increment: 1 }, passwordResetTokenHash: null, passwordResetExpires: null },
+    });
+    res.json({ message: 'Password changed. Other devices have been signed out.', ...issueSession(res, updated) });
+  } catch (err) {
+    console.error('Change password error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

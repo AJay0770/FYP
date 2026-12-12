@@ -93,7 +93,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   return (
-    <AuthContext.Provider value={{ user, token, login, loginWithGoogle, register, logout, loading, initializing, sessionNotice, clearSessionNotice: () => setSessionNotice('') }}>
+    <AuthContext.Provider value={{ user, token, login, loginWithGoogle, register, logout, applySession, loading, initializing, sessionNotice, clearSessionNotice: () => setSessionNotice('') }}>
       {children}
     </AuthContext.Provider>
   )

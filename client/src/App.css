@@ -83,6 +83,8 @@
 .auth-divider { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-4) 0; color: var(--text-muted); font-size: var(--text-small); }
 .auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .auth-switch { margin-top: var(--space-5); text-align: center; font-size: var(--text-secondary); color: var(--text-muted); }
+.auth-forgot { margin: calc(var(--space-2) * -1) 0 var(--space-4); text-align: right; font-size: var(--text-secondary); }
+.auth-link-btn { font: inherit; color: var(--accent-strong); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 .auth-link-button { border: 0; background: none; padding: 0; color: var(--accent-strong); font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .auth-notice { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-4); margin-bottom: var(--space-4); border-radius: var(--radius-card); background: var(--surface-muted); border: 1px solid var(--border); }
 .auth-notice p { margin: 0; }
