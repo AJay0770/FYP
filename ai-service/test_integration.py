@@ -444,7 +444,12 @@ def check_stream_service() -> Result:
     }
 
     try:
-        latest = requests.get(f"{STREAM_URL}/detections/latest", timeout=20)
+        # Every endpoint but /health requires the shared secret (as the Node API sends it).
+        latest = requests.get(
+            f"{STREAM_URL}/detections/latest",
+            headers={"X-Internal-Token": os.getenv("X_INTERNAL_TOKEN", "")},
+            timeout=20,
+        )
         if latest.status_code == 200:
             snapshot = latest.json()
             details["connected"] = snapshot.get("connected")
@@ -506,6 +511,46 @@ def check_node_api() -> Result:
 # Runner
 # --------------------------------------------------------------------------
 
+def check_ppe_rules() -> Result:
+    """The NO_VEST heuristic and the per-person tracker, on fixed boxes (no model)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from services.ppe_rules import IouTracker, find_missing_vests
+    except Exception as exc:
+        return Result("ppe rules", FAIL, f"services/ppe_rules.py failed to import: {exc}")
+    head = [((100, 100, 140, 140), 0.8)]  # 40 px head in a 640x480 frame
+    cases = {
+        "no vest is flagged": len(find_missing_vests(head, [], 640, 480)) == 1,
+        "vest on torso is OK": len(find_missing_vests(head, [(90, 150, 150, 250)], 640, 480)) == 0,
+        "vest elsewhere is still flagged": len(find_missing_vests(head, [(400, 150, 460, 250)], 640, 480)) == 1,
+        "torso cut off by frame is skipped": len(find_missing_vests([((100, 400, 140, 440), 0.8)], [], 640, 480)) == 0,
+        "far-away head is skipped": len(find_missing_vests([((100, 100, 110, 110), 0.8)], [], 640, 480)) == 0,
+    }
+    tracker = IouTracker()
+    first = tracker.update([(0, 0, 50, 50), (200, 0, 250, 50)])
+    second = tracker.update([(5, 2, 55, 52), (205, 0, 255, 50)])
+    cases["two people get two ids"] = first[0] != first[1]
+    cases["same people keep their ids"] = first == second
+    failed = [name for name, ok in cases.items() if not ok]
+    if failed:
+        return Result("ppe rules", FAIL, "; ".join(failed), cases)
+    return Result("ppe rules", PASS, f"{len(cases)} rule checks", cases)
+
+
+def check_stream_auth() -> Result:
+    """Every detection-service endpoint but /health must refuse a call without the secret."""
+    import requests
+
+    try:
+        anonymous = requests.get(f"{STREAM_URL}/detections/latest", timeout=10)
+        cameras = requests.get(f"{STREAM_URL}/cameras", timeout=10)
+    except requests.RequestException:
+        return Result("stream auth", SKIP, "safety_stream service is not running")
+    if anonymous.status_code == 401 and cameras.status_code == 401:
+        return Result("stream auth", PASS, "endpoints refuse calls without X-Internal-Token")
+    return Result("stream auth", FAIL, f"unauthenticated calls answered {anonymous.status_code}/{cameras.status_code}, expected 401")
+
+
 def write_report(suite: Suite, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     summary = {status: sum(1 for r in suite.results if r.status == status) for status in (PASS, FAIL, WARN, SKIP)}
@@ -526,7 +571,7 @@ def write_report(suite: Suite, path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--skip", nargs="*", default=[], metavar="CHECK",
-                        help="any of: environment dataset camera model inference stream api")
+                        help="any of: environment dataset camera model inference rules stream auth api")
     parser.add_argument("--source", help="override CAMERA_SOURCE for the camera check")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     args = parser.parse_args()
@@ -546,7 +591,9 @@ def main() -> None:
     suite.run("camera", "camera connectivity", lambda: check_camera(args.source))
     suite.run("model", "model loading", lambda: check_model(suite))
     suite.run("inference", "yolov8 inference", lambda: check_inference(suite))
+    suite.run("rules", "ppe rules", check_ppe_rules)
     suite.run("stream", "safety_stream service", check_stream_service)
+    suite.run("auth", "stream auth", check_stream_auth)
     suite.run("api", "node api", check_node_api)
 
     write_report(suite, args.report)

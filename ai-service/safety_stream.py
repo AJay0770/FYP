@@ -36,6 +36,8 @@ verified before the model has finished training.
 from __future__ import annotations
 
 import base64
+import hmac
+import secrets
 import logging
 import os
 import re
@@ -50,9 +52,11 @@ from typing import Any
 import cv2
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+
+from services.ppe_rules import IouTracker, find_missing_vests, iou
 
 SERVICE_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = SERVICE_ROOT.parent
@@ -149,7 +153,10 @@ ALERT_COOLDOWN_SECONDS = float(os.getenv("ALERT_COOLDOWN_SECONDS", str(15 * 60))
 # attendance (see services/attendance_detector.py) - reused here rather than
 # reinvented, including the same threshold-is-a-similarity-not-a-distance
 # caveat documented in scripts/match_face.py.
-FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.68"))
+# 0.65: the lowest value with zero false matches in docs/ai/AI_VERIFICATION.md
+# (LFW, 20 enrolled + 10 never-enrolled people). Re-tune on real site photos
+# with scripts/verify_faces.py.
+FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.65"))
 ALERT_UNIDENTIFIED = os.getenv("ALERT_UNIDENTIFIED_VIOLATIONS", "true").strip().lower() != "false"
 FACE_MATCH_MODEL = "ArcFace"
 # "opencv", not "retinaface": retinaface crashes outright in this project's
@@ -160,6 +167,28 @@ FACE_MATCH_DETECTOR_BACKEND = "opencv"
 # matching a violation doesn't cost a Node round-trip every time, short enough
 # that a worker enrolled mid-shift is usable without restarting this service.
 WORKER_CACHE_TTL_SECONDS = float(os.getenv("WORKER_CACHE_TTL_SECONDS", "300"))
+
+# Always-on monitoring: watch every network camera the Node API lists
+# (GET /api/internal/cameras), not only while someone has its live view open.
+# Before this, an unwatched site raised no safety alerts at all.
+ALWAYS_ON_MONITORING = os.getenv("ALWAYS_ON_MONITORING", "true").strip().lower() != "false"
+MONITOR_REFRESH_SECONDS = float(os.getenv("MONITOR_REFRESH_SECONDS", "60"))
+
+# ENTRANCE-zone cameras also check faces every few seconds: a recognised worker
+# is checked in (once a day, enforced by the API), an unrecognised face goes to
+# the unknown-visitor log. The same unknown face is logged once per
+# UNKNOWN_VISITOR_REPEAT_SECONDS (two faces at least this similar are treated
+# as the same visitor - looser than FACE_MATCH_THRESHOLD on purpose: it only
+# de-duplicates the log, it never identifies anyone).
+ENTRANCE_ATTENDANCE = os.getenv("ENTRANCE_ATTENDANCE", "true").strip().lower() != "false"
+ENTRANCE_FACE_INTERVAL = float(os.getenv("ENTRANCE_FACE_INTERVAL", "3"))
+UNKNOWN_VISITOR_REPEAT_SECONDS = float(os.getenv("UNKNOWN_VISITOR_REPEAT_SECONDS", "600"))
+UNKNOWN_SAME_PERSON_SIMILARITY = float(os.getenv("UNKNOWN_SAME_PERSON_SIMILARITY", "0.55"))
+# How long a track that matched nobody waits before its face is tried again.
+UNMATCHED_RETRY_SECONDS = float(os.getenv("UNMATCHED_RETRY_SECONDS", "5"))
+# Unidentified violation boxes overlapping at least this much (IoU) are the
+# same person for the alert cooldown, even if the tracker lost and re-found them.
+UNIDENTIFIED_SAME_SPOT_IOU = float(os.getenv("UNIDENTIFIED_SAME_SPOT_IOU", "0.3"))
 
 OPEN_RETRY_SECONDS = float(os.getenv("CAMERA_RETRY_SECONDS", "5"))
 IDLE_SHUTDOWN_SECONDS = float(os.getenv("CAMERA_IDLE_SHUTDOWN_SECONDS", "120"))
@@ -177,12 +206,17 @@ MAX_WORKERS = int(os.getenv("MAX_CAMERA_WORKERS", "8"))
 # project never actually trained.
 CLASS_NAMES = ["helmet", "vest", "head"]
 
-# Classes the model can detect but the site must not show. `vest` is hidden by
-# default: there is no "missing vest" class, so vest detections can't drive a
-# real NO_VEST violation, and showing vest boxes/counts would suggest a vest
-# check that doesn't exist. Hidden detections are dropped before drawing,
-# counting, alerting or reporting. Set HIDDEN_CLASSES= (empty) to show all.
-HIDDEN_CLASSES = {c.strip().lower() for c in os.getenv("HIDDEN_CLASSES", "vest").split(",") if c.strip()}
+# Classes the model can detect but the site must not show (dropped before
+# drawing, counting, alerting or reporting). Empty by default: vest boxes now
+# drive a real NO_VEST check (VEST_CHECK below, services/ppe_rules.py), so they
+# are shown. HIDDEN_CLASSES=vest hides them again and switches that check off.
+HIDDEN_CLASSES = {c.strip().lower() for c in os.getenv("HIDDEN_CLASSES", "").split(",") if c.strip()}
+
+# NO_VEST without a "bare torso" class: every head/helmet box is one person, a
+# torso region is estimated below it, and no overlapping vest box = no vest.
+# A heuristic with guard rails (far-away people and torsos cut off by the frame
+# edge are skipped) - see services/ppe_rules.py and docs/ai/AI_VERIFICATION.md.
+VEST_CHECK = os.getenv("VEST_CHECK", "true").strip().lower() != "false" and "vest" not in HIDDEN_CLASSES
 
 # `head` (bare head, no helmet) is this model's actual hazard signal. The
 # no_ppe/no_helmet/no_vest spellings are kept too in case a future retrain
@@ -205,6 +239,7 @@ CLASS_COLORS = {
     "ppe": COLOR_SAFE,
     "construction_worker": COLOR_PERSON,
     "no_ppe": COLOR_HAZARD,
+    "no_vest": COLOR_HAZARD,
 }
 
 # The Prisma `ViolationType` enum only has NO_HELMET and NO_VEST, so a model
@@ -460,6 +495,11 @@ class Detection:
     hazard: bool
     worker_id: str | None = None
     worker_name: str | None = None
+    # Stable per-person id across inferences (services/ppe_rules.IouTracker).
+    track_id: int | None = None
+    # Where the person's face is, when `box` is not their head (a NO_VEST
+    # detection's box is the estimated torso).
+    face_box: list[int] | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -469,6 +509,7 @@ class Detection:
             "hazard": self.hazard,
             "workerId": self.worker_id,
             "workerName": self.worker_name,
+            "trackId": self.track_id,
         }
 
 
@@ -514,6 +555,24 @@ class CameraWorker:
         # assign_device): it keeps running - and detecting - with no viewers,
         # until released or reassigned by a user.
         self.pinned = False
+        # Listed by the Node API for always-on monitoring (see _monitor_loop).
+        self.monitored = False
+        self.zone: str | None = None
+        self._tracker = IouTracker()
+        # track id -> (worker_id, worker_name, checked_at): face matching is
+        # done once per person, not on every inference (it is the slow part).
+        self._track_identity: dict[int, tuple] = {}
+        # Prefix for unidentified subject keys, so track ids restarting at 1
+        # after a worker restart don't collide with earlier server cooldowns.
+        self._session = secrets.token_hex(3)
+        self._entrance_thread: threading.Thread | None = None
+        self._recent_unknown: list = []  # [(embedding, seen_at)] for visitor de-dup
+        # [(box, violation, alerted_at)] of unidentified alerts: a track can be
+        # lost for a moment (occlusion, someone walking past) and come back
+        # with a new id; the same violation in the same place within the
+        # cooldown is that same person, not a new alert.
+        self._recent_unidentified: list = []
+        self._checked_in: dict[str, str] = {}  # worker_id -> YYYY-MM-DD
         self.started_at = time.time()
         self.last_viewer_at = time.time()
 
@@ -666,20 +725,47 @@ class CameraWorker:
         # Same version gap: predict() returns a plain [N, 6] tensor
         # (x1, y1, x2, y2, conf, cls) per image here, not a Results object
         # with .boxes/.names (those don't exist in ultralytics==8.0.0).
-        detections: list[Detection] = []
+        raw = []
         for x1, y1, x2, y2, confidence, cls_id in detected.tolist():
             label = str(names.get(int(cls_id), int(cls_id))).strip().lower()
+            raw.append((label, float(confidence), [int(x1), int(y1), int(x2), int(y2)]))
+
+        # Every head (bare) or helmet box is one person. Tracking them gives
+        # each person a stable id, which is what tells two unidentified people
+        # apart for alerting.
+        frame_h, frame_w = frame.shape[:2]
+        anchors = [(box, conf) for label, conf, box in raw if label in ("head", "helmet")]
+        track_ids = self._tracker.update([box for box, _ in anchors])
+        track_of = {tuple(box): tid for (box, _), tid in zip(anchors, track_ids)}
+
+        detections: list[Detection] = []
+        for label, confidence, box in raw:
             if label in HIDDEN_CLASSES:
                 continue
             det = Detection(
                 label=label,
-                confidence=float(confidence),
-                box=[int(x1), int(y1), int(x2), int(y2)],
+                confidence=confidence,
+                box=box,
                 hazard=label in HAZARD_CLASSES,
+                track_id=track_of.get(tuple(box)),
             )
             if det.hazard:
                 self._attribute_worker(det, frame)
             detections.append(det)
+
+        if VEST_CHECK:
+            vests = [box for label, _, box in raw if label == "vest"]
+            for miss in find_missing_vests(anchors, vests, frame_w, frame_h):
+                det = Detection(
+                    label="no_vest",
+                    confidence=miss.confidence,
+                    box=list(miss.torso_box),
+                    hazard=True,
+                    track_id=track_of.get(tuple(miss.head_box)),
+                    face_box=list(miss.head_box),
+                )
+                self._attribute_worker(det, frame)
+                detections.append(det)
         return detections
 
     def _attribute_worker(self, det: Detection, frame) -> None:
@@ -691,7 +777,18 @@ class CameraWorker:
         it still shows on the annotated feed for situational awareness, just
         without counting toward alerts or the violation banner.
         """
-        x1, y1, x2, y2 = det.box
+        # Same person as an earlier inference: reuse who they were, instead of
+        # running ArcFace again (matched tracks forever, unmatched ones are
+        # retried every UNMATCHED_RETRY_SECONDS).
+        if det.track_id is not None and det.track_id in self._track_identity:
+            worker_id, worker_name, checked_at = self._track_identity[det.track_id]
+            if worker_id or time.time() - checked_at < UNMATCHED_RETRY_SECONDS:
+                det.worker_id, det.worker_name = worker_id, worker_name
+                if not worker_id and not ALERT_UNIDENTIFIED:
+                    det.hazard = False
+                return
+
+        x1, y1, x2, y2 = det.face_box or det.box
         height, width = frame.shape[:2]
         # A tight YOLO head box crops close to the skull; pad outward (more
         # below than around, to catch the jaw/chin) so the face detector
@@ -706,6 +803,11 @@ class CameraWorker:
             return
 
         worker_id, worker_name, _ = match_enrolled_worker(crop, self.camera_id)
+        if det.track_id is not None:
+            self._track_identity[det.track_id] = (worker_id, worker_name, time.time())
+            if len(self._track_identity) > 500:  # long-running camera: forget old tracks
+                for old in sorted(self._track_identity)[:250]:
+                    self._track_identity.pop(old, None)
         if worker_id:
             det.worker_id = worker_id
             det.worker_name = worker_name
@@ -803,14 +905,23 @@ class CameraWorker:
         by_key: dict[tuple[str, str], Detection] = {}
         for det in hazards:
             violation = VIOLATION_TYPE_MAP.get(det.label, NO_PPE_VIOLATION_TYPE)
-            # Unidentified people share one key, so one bare head in frame for
-            # a while alerts once per cooldown, not once per inference.
-            key = (det.worker_id or "unidentified", violation)
+            # One key per person: the enrolled worker, else the tracked person.
+            # So one bare head in view for a while alerts once per cooldown,
+            # while a second unidentified person gets an alert of their own.
+            subject = det.worker_id or (f"t{det.track_id}" if det.track_id is not None else "unidentified")
+            key = (subject, violation)
             if key not in by_key or det.confidence > by_key[key].confidence:
                 by_key[key] = det
 
         now = time.time()
+        self._recent_unidentified = [r for r in self._recent_unidentified if now - r[2] < ALERT_COOLDOWN_SECONDS]
         for (worker_id, violation), det in by_key.items():
+            if not det.worker_id and any(
+                v == violation and iou(det.box, box) >= UNIDENTIFIED_SAME_SPOT_IOU for box, v, _ in self._recent_unidentified
+            ):
+                with self._lock:
+                    self.state.alerts_suppressed += 1
+                continue
             cooldown_key = f"{worker_id}:{violation}"
             last = self._cooldowns.get(cooldown_key, 0.0)
             if now - last < ALERT_COOLDOWN_SECONDS:
@@ -818,14 +929,31 @@ class CameraWorker:
                     self.state.alerts_suppressed += 1
                 continue
             self._cooldowns[cooldown_key] = now
-            self._post_alert(violation, det, frame)
+            subject_key = None if det.worker_id else f"{self._session}-{worker_id}"
+            if not det.worker_id:
+                self._recent_unidentified.append((list(det.box), violation, now))
+            self._post_alert(violation, det, frame, detections, subject_key)
 
-    def _post_alert(self, violation_type: str, detection: Detection, frame) -> None:
+    def _evidence_frame(self, frame, detections: list[Detection], offending: Detection):
+        """The alert snapshot: every box drawn, the offending one called out, so
+        a reviewer can see WHICH person the alert is about."""
+        annotated = self._annotate(frame, detections)
+        x1, y1, x2, y2 = offending.box
+        cv2.rectangle(annotated, (x1 - 4, y1 - 4), (x2 + 4, y2 + 4), (0, 215, 255), 4)
+        tag = f"ALERT: {VIOLATION_TYPE_MAP.get(offending.label, NO_PPE_VIOLATION_TYPE)}"
+        (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+        ty = min(annotated.shape[0] - 4, y2 + th + 10)
+        cv2.rectangle(annotated, (x1 - 4, ty - th - 6), (x1 + tw + 4, ty + 4), (0, 215, 255), -1)
+        cv2.putText(annotated, tag, (x1, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (20, 20, 20), 2, cv2.LINE_AA)
+        return annotated
+
+    def _post_alert(self, violation_type: str, detection: Detection, frame, detections: list[Detection] | None = None, subject_key: str | None = None) -> None:
         if not INTERNAL_TOKEN:
             log.error("X_INTERNAL_TOKEN is not set; cannot report %s", violation_type)
             return
 
-        ok, encoded = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        evidence = self._evidence_frame(frame, detections or [detection], detection)
+        ok, encoded = cv2.imencode(".jpg", evidence, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
         if not ok:
             log.error("Could not encode alert frame for %s", violation_type)
             return
@@ -837,6 +965,8 @@ class CameraWorker:
             "confidence": round(detection.confidence, 4),
             "frameImageBase64": base64.b64encode(encoded.tobytes()).decode("ascii"),
         }
+        if subject_key:
+            payload["subjectKey"] = subject_key
 
         try:
             response = requests.post(
@@ -878,6 +1008,65 @@ class CameraWorker:
         with self._lock:
             self.state.alerts_sent += 1
             self.state.recent_alerts.appendleft(record)
+
+    # -- entrance attendance + unknown visitors ----------------------------
+
+    def set_zone(self, zone: str | None) -> None:
+        """Called by the monitor: ENTRANCE cameras also run the face loop."""
+        self.zone = zone
+        if (
+            zone == "ENTRANCE"
+            and ENTRANCE_ATTENDANCE
+            and self.camera_id
+            and (self._entrance_thread is None or not self._entrance_thread.is_alive())
+        ):
+            self._entrance_thread = threading.Thread(
+                target=self._entrance_loop, name=f"entrance[{self.source}]", daemon=True
+            )
+            self._entrance_thread.start()
+            log.info("Entrance attendance running on camera %s", self.camera_id)
+
+    def _entrance_loop(self) -> None:
+        import numpy as np
+
+        seq = -1
+        while not self._stop.wait(ENTRANCE_FACE_INTERVAL):
+            if self.zone != "ENTRANCE":
+                return
+            seq, jpeg = self.latest_raw_frame(seq, timeout=2.0)
+            if jpeg is None:
+                continue
+            frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                continue
+            try:
+                self._check_entrance_face(frame, jpeg)
+            except Exception:
+                log.exception("Entrance face check failed on camera %s", self.camera_id)
+
+    def _check_entrance_face(self, frame, jpeg: bytes) -> None:
+        probe = _embed_face(frame)
+        if probe is None:
+            return
+        enrolled = _get_enrolled_workers(self.camera_id)
+        best_id, best_name, best_score = None, None, None
+        if enrolled["vectors"] is not None:
+            sims = enrolled["vectors"] @ probe
+            i = int(sims.argmax())
+            best_id, best_name, best_score = enrolled["ids"][i], enrolled["names"][i], float(sims[i])
+
+        if best_id and best_score >= FACE_MATCH_THRESHOLD:
+            today = time.strftime("%Y-%m-%d")
+            if self._checked_in.get(best_id) == today:
+                return
+            status = _record_checkin(best_id, best_score)
+            if status in ("checked_in", "already_checked_in"):
+                self._checked_in[best_id] = today
+            log.info("Entrance: %s -> %s (%.3f)", best_name, status, best_score)
+            return
+
+        if _report_unknown_visitor(self.camera_id, probe, jpeg, best_score, self._recent_unknown):
+            log.info("Entrance: unknown face logged on camera %s (closest %.3f)", self.camera_id, best_score or -1)
 
     # -- readers used by the HTTP layer ------------------------------------
 
@@ -941,6 +1130,9 @@ class CameraWorker:
                 "lastFrameAt": state.last_frame_at,
                 "lastInferenceAt": state.last_inference_at,
                 "uptimeSeconds": round(time.time() - self.started_at, 1),
+                "monitored": self.monitored,
+                "zone": self.zone,
+                "vestCheck": VEST_CHECK,
             }
 
 
@@ -1113,11 +1305,111 @@ def _reaper() -> None:
 threading.Thread(target=_reaper, name="worker-reaper", daemon=True).start()
 
 
+def _fetch_monitored_cameras() -> list[dict] | None:
+    try:
+        response = requests.get(
+            f"{NODE_API_URL}/api/internal/cameras",
+            headers={"X-Internal-Token": INTERNAL_TOKEN},
+            timeout=10,
+        )
+        response.raise_for_status()
+        return response.json()
+    except requests.RequestException as exc:
+        log.warning("Could not fetch the camera list for monitoring: %s", exc)
+        return None
+
+
+def _monitor_loop() -> None:
+    """Keep a worker running for every camera the API lists.
+
+    Monitored workers are pinned, so the idle reaper leaves them alone; a
+    camera that disappears from the list (deleted, project completed) is
+    unpinned and reaped once nobody is watching it.
+    """
+    while True:
+        cameras = _fetch_monitored_cameras()
+        if cameras is not None:
+            wanted: set[str] = set()
+            for cam in cameras:
+                key = f"{cam['source'].strip()}|{cam['id']}"
+                wanted.add(key)
+                try:
+                    worker = get_worker(cam["source"], cam["id"])
+                except Exception as exc:  # bad source, worker limit...
+                    log.warning("Monitor: cannot start camera %s: %s", cam.get("name") or cam["id"], exc)
+                    continue
+                if not worker.monitored:
+                    log.info("Monitoring camera %s (%s)", cam.get("name") or cam["id"], cam.get("zone"))
+                worker.monitored = True
+                worker.pinned = True
+                worker.set_zone(cam.get("zone"))
+            with _workers_lock:
+                for key, worker in list(_workers.items()):
+                    if worker.monitored and key not in wanted:
+                        worker.monitored = False
+                        worker.pinned = False
+                        log.info("Camera %s no longer listed; it will stop when idle", worker.camera_id)
+        time.sleep(MONITOR_REFRESH_SECONDS)
+
+
+def _report_unknown_visitor(camera_id: str | None, probe, jpeg: bytes, closest: float | None, recent: list) -> bool:
+    """POST an unrecognised face to the API's unknown-visitor log, once per visit.
+
+    `recent` holds (embedding, seen_at) of faces already logged by this camera;
+    a face similar to one of them within UNKNOWN_VISITOR_REPEAT_SECONDS is the
+    same visitor and is not logged again. The embedding stays in this process's
+    memory only - the API stores just the snapshot.
+    """
+    if not camera_id or not INTERNAL_TOKEN:
+        return False
+    now = time.time()
+    recent[:] = [(v, t) for v, t in recent if now - t < UNKNOWN_VISITOR_REPEAT_SECONDS]
+    for vector, _ in recent:
+        if float(vector @ probe) >= UNKNOWN_SAME_PERSON_SIMILARITY:
+            return False
+    payload = {
+        "cameraId": camera_id,
+        "frameImageBase64": base64.b64encode(jpeg).decode("ascii"),
+        "closestSimilarity": None if closest is None else round(float(max(-1.0, min(1.0, closest))), 4),
+    }
+    try:
+        response = requests.post(
+            f"{NODE_API_URL}/api/internal/unknown-visitor",
+            json=payload,
+            headers={"X-Internal-Token": INTERNAL_TOKEN},
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        log.error("Unknown visitor POST failed: %s", exc)
+        return False
+    if response.status_code != 201:
+        log.error("Unknown visitor rejected (%s): %s", response.status_code, response.text[:200])
+        return False
+    recent.append((probe, now))
+    return True
+
+
+def require_internal_token(x_internal_token: str | None = Header(default=None)) -> None:
+    """Every endpoint except /health needs the shared secret the Node API sends.
+
+    The service binds to 127.0.0.1, but that alone is not enough once it is
+    exposed through a tunnel for a demo: /attendance/scan writes check-ins and
+    /stream shows camera feeds. Constant-time compare; fails closed when the
+    secret is not configured.
+    """
+    if not INTERNAL_TOKEN:
+        raise HTTPException(500, "X_INTERNAL_TOKEN is not configured on the detection service")
+    if not x_internal_token or not hmac.compare_digest(x_internal_token.encode(), INTERNAL_TOKEN.encode()):
+        raise HTTPException(401, "Invalid or missing X-Internal-Token")
+
+
+INTERNAL_ONLY = [Depends(require_internal_token)]
+
+
 # --------------------------------------------------------------------------
 # HTTP API
 # --------------------------------------------------------------------------
 
-@asynccontextmanager
 def _warm_up() -> None:
     """Pay the one-off start-up costs before the first viewer does.
 
@@ -1149,9 +1441,13 @@ def _warm_up() -> None:
     log.info("Warm-up complete: model and face matching are ready")
 
 
+@asynccontextmanager
 async def lifespan(_app: FastAPI):
     load_model()
     threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
+    if ALWAYS_ON_MONITORING and INTERNAL_TOKEN:
+        threading.Thread(target=_monitor_loop, name="camera-monitor", daemon=True).start()
+        log.info("Always-on monitoring enabled (refresh every %.0fs)", MONITOR_REFRESH_SECONDS)
     log.info(
         "safety_stream ready on :%s (default source=%r type=%s, conf=%.2f, model=%s)",
         STREAM_PORT, CAMERA_SOURCE, CAMERA_TYPE, CONFIDENCE_THRESHOLD,
@@ -1196,10 +1492,14 @@ def health() -> dict:
         "confidenceThreshold": CONFIDENCE_THRESHOLD,
         "classes": list(get_class_names().values()),
         "activeCameras": len(_workers),
+        "monitoredCameras": sum(1 for w in list(_workers.values()) if w.monitored),
+        "alwaysOn": ALWAYS_ON_MONITORING,
+        "vestCheck": VEST_CHECK,
+        "entranceAttendance": ENTRANCE_ATTENDANCE,
     }
 
 
-@app.get("/stream")
+@app.get("/stream", dependencies=INTERNAL_ONLY)
 def stream(
     source: str | None = Query(None, description="Camera source; defaults to CAMERA_SOURCE"),
     camera_id: str | None = Query(None, alias="cameraId"),
@@ -1235,7 +1535,7 @@ def stream(
     )
 
 
-@app.get("/detections/latest")
+@app.get("/detections/latest", dependencies=INTERNAL_ONLY)
 def detections_latest(
     source: str | None = Query(None),
     camera_id: str | None = Query(None, alias="cameraId"),
@@ -1262,13 +1562,13 @@ def detections_latest(
     return JSONResponse(worker.snapshot())
 
 
-@app.get("/devices")
+@app.get("/devices", dependencies=INTERNAL_ONLY)
 def devices() -> dict:
     """Local devices and the camera each is assigned to."""
     return {"devices": list_devices()}
 
 
-@app.post("/devices/assign")
+@app.post("/devices/assign", dependencies=INTERNAL_ONLY)
 def devices_assign(
     source: str = Query(...),
     camera_id: str = Query(..., alias="cameraId"),
@@ -1278,7 +1578,7 @@ def devices_assign(
     return {"source": worker.source, "cameraId": worker.camera_id}
 
 
-@app.post("/devices/release")
+@app.post("/devices/release", dependencies=INTERNAL_ONLY)
 def devices_release(
     source: str = Query(...),
     camera_id: str = Query(..., alias="cameraId"),
@@ -1335,7 +1635,7 @@ def _record_checkin(worker_id: str, confidence: float) -> str:
     return "error"
 
 
-@app.post("/attendance/scan")
+@app.post("/attendance/scan", dependencies=INTERNAL_ONLY)
 def attendance_scan(
     source: str = Query(...),
     camera_id: str = Query(..., alias="cameraId"),
@@ -1367,6 +1667,7 @@ def attendance_scan(
         "facesSeen": 0,
         "closestUnmatched": None,
         "matches": [],
+        "unknownVisitorsLogged": 0,
     }
     if enrolled["vectors"] is None:
         return result
@@ -1393,6 +1694,10 @@ def attendance_scan(
         score = float(similarities[best])
         if score < FACE_MATCH_THRESHOLD:
             result["closestUnmatched"] = max(result["closestUnmatched"] or -1.0, round(score, 4))
+            # Shares the camera's de-dup list, so a visitor seen by the scan
+            # and the entrance loop is logged once.
+            if _report_unknown_visitor(camera_id, probe, jpeg, score, worker._recent_unknown):
+                result["unknownVisitorsLogged"] += 1
             continue
 
         worker_id = enrolled["ids"][best]
@@ -1409,7 +1714,7 @@ def attendance_scan(
     return result
 
 
-@app.get("/stats")
+@app.get("/stats", dependencies=INTERNAL_ONLY)
 def stats() -> dict:
     with _workers_lock:
         workers = list(_workers.values())
@@ -1419,7 +1724,7 @@ def stats() -> dict:
     }
 
 
-@app.get("/cameras")
+@app.get("/cameras", dependencies=INTERNAL_ONLY)
 def cameras() -> dict:
     with _workers_lock:
         return {

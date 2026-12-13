@@ -11,6 +11,7 @@ starts; this endpoint returns 503 instead of crashing the service.
 
 import base64
 import binascii
+import hmac
 import os
 import tempfile
 
@@ -60,7 +61,8 @@ def _require_internal_token(provided):
     expected = os.getenv("X_INTERNAL_TOKEN")
     if not expected:
         raise HTTPException(status_code=500, detail="X_INTERNAL_TOKEN not configured")
-    if not provided or provided != expected:
+    # Constant time, like the Node API's internalAuth.
+    if not provided or not hmac.compare_digest(str(provided).encode(), expected.encode()):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Internal-Token")
 
 
@@ -71,6 +73,33 @@ def _decode_photo(encoded):
         return base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
         return None
+
+
+_face_cascade = None
+
+
+def _count_faces(image_bytes):
+    """Faces OpenCV's frontal-face cascade finds in the photo (None if undecodable).
+
+    deepface==0.0.71's represent() silently embeds ONE face even when a photo
+    shows several, so a group photo used to enrol whichever face it picked -
+    the wrong person, with no warning. Photos with more than one face are now
+    refused. (Zero faces is left to DeepFace, which also rejects it, so a
+    cascade miss on an awkward angle doesn't block a usable photo.)
+    """
+    global _face_cascade
+    import cv2
+
+    image = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return None
+    if _face_cascade is None:
+        _face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    # Faces under 1/12 of the shorter side are background people, not the
+    # subject; minNeighbors=6 keeps texture from counting as a face.
+    min_side = max(40, min(image.shape[:2]) // 12)
+    faces = _face_cascade.detectMultiScale(image, scaleFactor=1.1, minNeighbors=6, minSize=(min_side, min_side))
+    return len(faces)
 
 
 def _embed(image_bytes):
@@ -124,20 +153,33 @@ async def enroll(request: EnrollRequest, x_internal_token: str = Header(default=
 
     embeddings = []
     skipped = 0
+    rejected = []  # per-photo reasons, so the user knows what to retake
 
-    for encoded in request.photos:
+    for index, encoded in enumerate(request.photos, start=1):
         image_bytes = _decode_photo(encoded)
         if image_bytes is None:
             skipped += 1
+            rejected.append({"photo": index, "reason": "not a valid image"})
+            continue
+        faces = _count_faces(image_bytes)
+        if faces is None:
+            skipped += 1
+            rejected.append({"photo": index, "reason": "not a valid image"})
+            continue
+        if faces > 1:
+            skipped += 1
+            rejected.append({"photo": index, "reason": f"{faces} faces - use a photo of the worker alone"})
             continue
         vector = _embed(image_bytes)
         if vector is None:
             skipped += 1
+            rejected.append({"photo": index, "reason": "no clear face found"})
             continue
         embeddings.append(vector)
 
     if not embeddings:
-        raise HTTPException(status_code=422, detail="No usable face found in any photo")
+        reasons = "; ".join(f"photo {r['photo']}: {r['reason']}" for r in rejected[:5])
+        raise HTTPException(status_code=422, detail=f"No usable face found in any photo ({reasons})")
 
     centroid = np.vstack(embeddings).mean(axis=0)
     centroid /= np.linalg.norm(centroid)
@@ -147,5 +189,6 @@ async def enroll(request: EnrollRequest, x_internal_token: str = Header(default=
         "dimensions": int(centroid.shape[0]),
         "photosUsed": len(embeddings),
         "photosSkipped": skipped,
+        "rejected": rejected,
         "model": MODEL_NAME,
     }
