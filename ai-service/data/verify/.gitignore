@@ -1,0 +1,10 @@
+# Real-world verification photos stay on the machine: team faces are biometric
+# data and site photos may show people who never agreed to be on GitHub.
+# Only the folder layout and README are tracked.
+*
+!.gitignore
+!README.md
+!*/
+!*/.gitkeep
+!*/*/
+!*/*/.gitkeep
