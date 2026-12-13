@@ -95,9 +95,11 @@ def _count_faces(image_bytes):
         return None
     if _face_cascade is None:
         _face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    # Faces under 1/12 of the shorter side are background people, not the
-    # subject; minNeighbors=6 keeps texture from counting as a face.
-    min_side = max(40, min(image.shape[:2]) // 12)
+    # Small faces count too: a group photo's faces can be ~40 px in a 640 px
+    # image (measured: a 9-person photo was only refused once faces down to
+    # 20 px were counted). Any second face makes the photo ambiguous, so it is
+    # refused; minNeighbors=6 keeps texture from counting as a face.
+    min_side = max(20, min(image.shape[:2]) // 30)
     faces = _face_cascade.detectMultiScale(image, scaleFactor=1.1, minNeighbors=6, minSize=(min_side, min_side))
     return len(faces)
 
