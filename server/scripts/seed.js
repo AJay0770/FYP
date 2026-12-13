@@ -29,11 +29,22 @@ async function clearTables() {
   await prisma.$executeRawUnsafe('TRUNCATE TABLE material_price_history, project_material_prices, material_catalog_items, estimation_rules CASCADE');
 }
 
+// On a hosted (production) database this script must be deliberate: it wipes
+// every table, and its accounts must not share a publicly known password.
+const PRODUCTION = process.env.NODE_ENV === 'production';
+const SEED_PASSWORD = process.env.SEED_PASSWORD || (PRODUCTION ? null : 'password123');
+
 async function main() {
+  if (PRODUCTION && process.env.SEED_ALLOW_WIPE !== '1') {
+    throw new Error('Refusing to wipe a production database. Set SEED_ALLOW_WIPE=1 (fresh demo database only).');
+  }
+  if (!SEED_PASSWORD || SEED_PASSWORD.length < 10) {
+    throw new Error('Set SEED_PASSWORD (10+ characters) for the demo accounts when seeding a production database.');
+  }
   console.log('Clearing existing data...');
   await clearTables();
 
-  const passwordHash = await bcrypt.hash('password123', 12);
+  const passwordHash = await bcrypt.hash(SEED_PASSWORD, 12);
 
   console.log('Creating users...');
   const admin = await prisma.user.create({
@@ -122,7 +133,7 @@ async function main() {
     console.log(`  ${key}: ${issueToken(user)}`);
   }
 
-  console.log('\nAll seeded users share the password: password123\n');
+  console.log(PRODUCTION ? '\nAll seeded users share the SEED_PASSWORD you provided.\n' : '\nAll seeded users share the password: password123\n');
 }
 
 main()

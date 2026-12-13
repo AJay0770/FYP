@@ -8,9 +8,45 @@ const { initSockets } = require('./sockets');
 
 const app = express();
 const server = http.createServer(app);
+
+/**
+ * Which browser origins may call the API (and open a socket).
+ *   CORS_ORIGIN          comma-separated exact origins, e.g.
+ *                        https://buildsite360.vercel.app,http://localhost:5173
+ *   CORS_ORIGIN_PATTERN  optional regex for preview deployments, e.g.
+ *                        ^https://buildsite360-[a-z0-9-]+\.vercel\.app$
+ * Cookies are sent cross-site (credentials: true), so this must never be "*".
+ */
+const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+let originPattern = null;
+if (process.env.CORS_ORIGIN_PATTERN) {
+  try {
+    originPattern = new RegExp(process.env.CORS_ORIGIN_PATTERN);
+  } catch (err) {
+    console.error('CORS_ORIGIN_PATTERN is not a valid regular expression; ignoring it.');
+  }
+}
+function corsOrigin(origin, callback) {
+  // No Origin header: same-origin, curl, server-to-server (the AI service).
+  if (!origin) return callback(null, true);
+  if (allowedOrigins.includes(origin) || (originPattern && originPattern.test(origin))) return callback(null, true);
+  return callback(null, false);
+}
+
+// Behind a host's load balancer (Render, Railway, Fly) req.ip is the proxy's
+// address unless Express is told how many hops to trust - and every user would
+// then share one rate-limit bucket. TRUST_PROXY=1 on such hosts; unset locally.
+if (process.env.TRUST_PROXY) {
+  const hops = Number(process.env.TRUST_PROXY);
+  app.set('trust proxy', Number.isInteger(hops) ? hops : process.env.TRUST_PROXY);
+}
+
 const io = socketIo(server, {
   cors: {
-    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    origin: corsOrigin,
     methods: ['GET', 'POST'],
     credentials: true
   }
@@ -21,7 +57,7 @@ initSockets(io);
 // Middleware
 app.use(cookieParser());
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  origin: corsOrigin,
   credentials: true
 }));
 // Alert frames arrive as base64 JSON, so the default 100kb body limit is too small.

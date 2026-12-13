@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+.git
+.claude
+**/.env
+**/.env.local
+ai-service
+client/dist
+storage-data
+runs
+docs
+Claude outputs
+verification
+server/tests/seed-output.json
+server/tests/newman-env.json

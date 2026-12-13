@@ -23,9 +23,21 @@ async function generatePresignedUrl(fileName, contentType) {
   return { presignedUrl, key };
 }
 
-function getPublicUrl(key) {
+/**
+ * Base of the URLs stored for uploaded objects. Defaults to the path-style
+ * `<endpoint>/<bucket>` (MinIO, SeaweedFS, AWS). Hosted stores often serve
+ * public files from a different domain than their S3 API (Cloudflare R2's
+ * r2.dev / custom domain, Supabase's /storage/v1/object/public/<bucket>):
+ * set AWS_S3_PUBLIC_URL to that base, with no trailing slash.
+ */
+function publicBase() {
+  if (process.env.AWS_S3_PUBLIC_URL) return process.env.AWS_S3_PUBLIC_URL.replace(/\/+$/, '');
   const endpoint = (process.env.AWS_S3_ENDPOINT || '').replace(/\/$/, '');
-  return `${endpoint}/${BUCKET}/${key}`;
+  return `${endpoint}/${BUCKET}`;
+}
+
+function getPublicUrl(key) {
+  return `${publicBase()}/${key}`;
 }
 
 /**
@@ -52,7 +64,7 @@ async function uploadBuffer(buffer, fileName, contentType) {
 // match (e.g. one predating a stored asset's current AWS_S3_ENDPOINT), since
 // there's no key to delete in that case.
 function keyFromPublicUrl(url) {
-  const prefix = `${(process.env.AWS_S3_ENDPOINT || '').replace(/\/$/, '')}/${BUCKET}/`;
+  const prefix = `${publicBase()}/`;
   return typeof url === 'string' && url.startsWith(prefix) ? url.slice(prefix.length) : null;
 }
 
