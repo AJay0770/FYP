@@ -6,6 +6,61 @@ Every status below comes from **running the code**: the API against a real Postg
 
 ---
 
+## ★ Final status (2026-12-13, after Phases 2–5)
+
+The sections below §0 are the **Phase 1 findings as first measured**. This section is the current state. Evidence: `npm test` passes every step (18 unit tests, **711 e2e requests / 915 assertions**, client build, AI integration 8/8 non-hardware stages), plus the live probes in `docs/audit/probes/`.
+
+### Module status now
+| Module | Phase 1 | Now | Docs |
+|---|---|---|---|
+| Auth | Partial | **Works**: forgot/reset/change password, no enumeration, per-account lockout, SameSite cookie, instant revocation | `docs/modules/01-auth.md` |
+| Projects | Works | **Works** | `02-projects.md` |
+| Site updates | Works | **Works** (upload validation from the merged audit) | `03-site-updates.md` |
+| Live monitoring | Works | **Works**: clip errors no longer leak ffmpeg output; AI proxy authenticated | `04-live-monitoring.md` |
+| Safety (AI) | Partial | **Works**: always-on, one alert per person, NO_VEST (heuristic), annotated evidence, review/assign, worker history, client privacy | `05-safety.md` |
+| Attendance (AI) | Partial | **Works**: multi-face and duplicate-face refusal, automatic entrance check-in, unknown-visitor log, client privacy | `06-attendance.md` |
+| Reports | Works | **Works**: violations by worker (staff), identified/unidentified counts | `07-reports.md` |
+| Materials | Partial | **Works** (stock can't go negative, re-verified: 409) | — |
+| Chat | Works | **Works** (4,000-character limit, re-verified) | — |
+
+### Bug list status
+| ID | Status | How / evidence |
+|---|---|---|
+| B-01 detection only while watched | **Fixed** | Always-on monitor (`GET /api/internal/cameras`); alerts with no viewer (always-on-chain probe) |
+| B-02 / B-03 unidentified people dropped | **Fixed** | Per-person track keys (`subjectKey`) plus same-spot de-dup; 1 alert per person, e2e folder 21 |
+| B-04 NO_VEST impossible | **Fixed (heuristic)** | `services/ppe_rules.py`; failure cases in `docs/ai/AI_VERIFICATION.md` |
+| B-05 / B-06 token not revoked | **Fixed** | Merged `fix/system-audit`; re-verified (401 after logout and deactivation) |
+| B-07 no password recovery | **Fixed** | forgot / reset / change endpoints + UI; e2e folder 20 |
+| B-08 group photo enrolls | **Fixed** | Faces counted down to 20 px; live: refused "5 faces" |
+| B-09 negative stock | **Fixed** | Merged; re-verified 409 |
+| B-10 duplicate ID / face | **Fixed** | DB unique index + 409 `DUPLICATE_FACE` |
+| B-11 public snapshot URLs | **Open** | Random keys; making storage private needs signed GETs everywhere. Recommended next. |
+| B-12 snapshot without box | **Fixed** | Annotated evidence, offending person boxed |
+| B-13 no review/filter/history | **Fixed** | `PATCH safety-alerts/:id`, filters, `GET workers/:id` |
+| B-14 face match every frame | **Mitigated** | Cached per tracked person |
+| B-15 Google-account enumeration | **Fixed** | Generic 401 for every failure, dummy bcrypt |
+| B-16 no SameSite | **Fixed** | `COOKIE_SAMESITE` (lax / none) |
+| B-17 e2e could wipe dev DB | **Fixed** | Runner refuses non-test databases; `npm test` uses `_e2e` |
+| B-18 chat limits | **Fixed** | Merged; re-verified (4,000-character limit) |
+| B-19 no per-worker report data | **Fixed** | Staff analytics `byWorker`; PDF counts only (clients read PDFs) |
+| B-20 per-IP-only rate limit | **Fixed** | 10 failures lock the account for 15 min |
+| B-21 confirmPassword ignored | **Fixed** | Merged; re-verified |
+| B-22 ffmpeg stderr leak | **Fixed** | Friendly 502/504 messages |
+| B-23 non-constant-time token | **Fixed** | `hmac.compare_digest` |
+| B-24 run logs tracked in git | **Open** | Needs your OK: `git rm --cached runs/*.log` was blocked as a destructive action |
+| B-25 missing indexes | **Fixed** | Migration `20261213130000_…` |
+| B-26 section not in URL | **Open** | Low |
+| B-27 stale status docs | **Partly** | New docs in `docs/`; root `FEATURE_STATUS.md` etc. still overstate completion |
+| AI stream service without auth | **Fixed** | Every endpoint but `/health` needs `X-Internal-Token` |
+| (Phase 1 note) cron in server time | **Not a bug** | Already uses `CRON_TIMEZONE`, default Asia/Karachi |
+
+### Decisions taken (please confirm)
+- Clients may record clips; worker identities are hidden from clients everywhere (API, sockets, analytics), and the PDF shows identified/unidentified **counts** only.
+- `FACE_MATCH_THRESHOLD` 0.68 → **0.65** (zero false matches on LFW). Re-tune with team photos.
+- NO_VEST is on by default (`VEST_CHECK=true`); switch it off if it raises false alerts on our cameras.
+
+---
+
 ## 0. Reference documents: read this first
 
 | Document named in the brief | Found? | What was used instead |
