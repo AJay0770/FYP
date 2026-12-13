@@ -18,7 +18,7 @@ const PHOTO_PATTERN = /^(data:image\/[a-z0-9.+-]+;base64,)?[A-Za-z0-9+/=\s]+$/;
 // A new face this similar (cosine) to an enrolled worker on the same project is
 // treated as the same person enrolled twice. Same scale as the AI service's
 // FACE_MATCH_THRESHOLD: anything that would match at check-in is a duplicate.
-const DUPLICATE_FACE_THRESHOLD = Number(process.env.FACE_DUPLICATE_THRESHOLD) || 0.68;
+const DUPLICATE_FACE_THRESHOLD = Number(process.env.FACE_DUPLICATE_THRESHOLD) || 0.65;
 
 function cosine(a, b) {
   let dot = 0; let na = 0; let nb = 0;

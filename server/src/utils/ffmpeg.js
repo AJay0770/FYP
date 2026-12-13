@@ -80,8 +80,12 @@ function genericInputArgs(url) {
  * instead, so `-t N` means N real seconds, matching what a viewer actually
  * experiences.
  */
-function liveHttpInputArgs(url) {
-  return ['-loglevel', 'error', '-use_wallclock_as_timestamps', '1', '-i', url];
+function liveHttpInputArgs(url, headers = null) {
+  // `headers` only for our own detection service (shared-secret auth); never
+  // sent to a camera's own HTTP URL.
+  const headerBlock = headers ? Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') : '';
+  const extra = headerBlock ? ['-headers', headerBlock] : [];
+  return ['-loglevel', 'error', '-use_wallclock_as_timestamps', '1', ...extra, '-i', url];
 }
 
 function rtspInputArgs(rtspUrl, timeoutSeconds) {
@@ -187,7 +191,7 @@ function buildInputArgs(source, timeoutSeconds, cameraId) {
     const url = new URL('/stream', AI_SERVICE_URL);
     url.searchParams.set('source', source);
     if (cameraId) url.searchParams.set('cameraId', cameraId);
-    return liveHttpInputArgs(url.toString());
+    return liveHttpInputArgs(url.toString(), { 'X-Internal-Token': process.env.X_INTERNAL_TOKEN || '' });
   }
 
   if (type === 'rtsp') {

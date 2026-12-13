@@ -38,7 +38,7 @@ async function aiRequest(method, path, params = {}) {
 
   let res;
   try {
-    res = await fetch(url, { method, signal: AbortSignal.timeout(AI_TIMEOUT_MS) });
+    res = await fetch(url, { method, headers: { 'X-Internal-Token': process.env.X_INTERNAL_TOKEN || '' }, signal: AbortSignal.timeout(AI_TIMEOUT_MS) });
   } catch (err) {
     // Refused connection or timeout: the service that owns the webcam is down.
     throw httpError(503, 'Detection service is not running. Start it with: python safety_stream.py');

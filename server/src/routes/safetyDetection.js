@@ -164,7 +164,8 @@ router.get('/stream/safety', authenticateTokenAllowQuery, async (req, res) => {
 
   const proxyReq = client.request(
     upstream,
-    { method: 'GET', timeout: STREAM_CONNECT_TIMEOUT_MS },
+    // The detection service requires the shared secret on every endpoint.
+    { method: 'GET', timeout: STREAM_CONNECT_TIMEOUT_MS, headers: { 'X-Internal-Token': process.env.X_INTERNAL_TOKEN || '' } },
     (proxyRes) => {
       settled = true;
 
@@ -281,7 +282,7 @@ router.get('/detections/latest', authenticateToken, async (req, res) => {
     const timer = setTimeout(() => controller.abort(), DETECTIONS_TIMEOUT_MS);
 
     try {
-      const response = await fetch(url, { signal: controller.signal });
+      const response = await fetch(url, { signal: controller.signal, headers: { 'X-Internal-Token': process.env.X_INTERNAL_TOKEN || '' } });
       if (response.ok) {
         snapshot = await response.json();
       } else {

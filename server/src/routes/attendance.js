@@ -147,7 +147,7 @@ router.post('/scan', authenticateToken, authorizeRole('ADMIN', 'ENGINEER'), asyn
 
     let upstream;
     try {
-      upstream = await fetch(url, { method: 'POST', signal: AbortSignal.timeout((SCAN_SECONDS + 30) * 1000) });
+      upstream = await fetch(url, { method: 'POST', headers: { 'X-Internal-Token': process.env.X_INTERNAL_TOKEN || '' }, signal: AbortSignal.timeout((SCAN_SECONDS + 30) * 1000) });
     } catch (err) {
       return res.status(503).json({ error: 'Detection service is not running. Start it with: python safety_stream.py' });
     }
